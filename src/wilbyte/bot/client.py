@@ -9571,8 +9571,11 @@ def _sale_listed(held: dict) -> str:
              "✅ back to normal" if held.get("restored_at") else
              "🏷️ on sale now" if held.get("applied_at") else
              "⏰ set" if held.get("armed") else "not set - `@RYTE sale prices go` to set it")
-    lines.append(f"**On:** {saleprices.APPLY_AT.astimezone(zone):%a %b %-d, %-I:%M %p} · **Back:** "
-                 f"{saleprices.RESTORE_AT.astimezone(zone):%a %b %-d, %-I:%M %p} Memphis time, with the website · {state}")
+    on, back = saleprices.window(held)
+    lines.append(f"**On:** {on.astimezone(zone):%a %b %-d, %-I:%M %p} · **Back:** "
+                 f"{back.astimezone(zone):%a %b %-d, %-I:%M %p} Memphis time "
+                 f"({on.astimezone(saleprices.EASTERN):%-I:%M %p} - {back.astimezone(saleprices.EASTERN):%-I:%M %p} Eastern)"
+                 f" · {state}")
     return "\n".join(lines)
 
 
@@ -9581,7 +9584,18 @@ async def _sale_prices(bot, responder: Responder, message, what: str) -> None:
     from .. import ghl, saleprices
 
     config = bot.config
+    what, _, rest = (what or "").partition("|")
     try:
+        if what == "new":
+            held = saleprices.load()
+            if held.get("applied_at") and not held.get("restored_at"):
+                await responder.send("The last round's sale prices are still on - `@RYTE sale prices off now` puts "
+                                     "them back first, then `@RYTE sale prices new`.")
+                return
+            saleprices.save(saleprices.new_round(held))
+            await responder.send("🆕 **New round.** Reading Lead Type | English as it is now - that's what goes "
+                                 "back at the end…")
+            what = ""
         if what == "test":
             await responder.send("Trying it on a throwaway dropdown first - Lead Type | English isn't touched…")
             def run():
@@ -9605,6 +9619,26 @@ async def _sale_prices(bot, responder: Responder, message, what: str) -> None:
             await responder.send(f"❌ {problem}")
             return
         if what == "go":
+            if held.get("restored_at"):
+                await responder.send("That round's finished. `@RYTE sale prices new` starts the next one, then "
+                                     "`@RYTE sale prices go 11/30 1am to 12/2 11:59pm` with its dates.")
+                return
+            if held.get("applied_at"):
+                await responder.send("It's on sale right now - `@RYTE sale prices` shows when it goes back.")
+                return
+            if rest:
+                on, back, why = saleprices.read_window(rest, today=_today(config))
+                if why:
+                    await responder.send(why)
+                    return
+                if back <= datetime.now(timezone.utc):
+                    await responder.send("That end time has already passed.")
+                    return
+                held.update({"apply_at": on.isoformat(), "restore_at": back.isoformat()})
+            elif saleprices.window(held)[1] <= datetime.now(timezone.utc):
+                await responder.send("When? `@RYTE sale prices go 11/30 1am to 12/2 11:59pm` - Eastern time, "
+                                     "like the website.")
+                return
             if not held.get("shape"):
                 await responder.send("Run `@RYTE sale prices test` first - I won't set it until I've seen GHL "
                                      "take a change on a test field.")

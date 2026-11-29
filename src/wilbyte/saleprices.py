@@ -175,17 +175,70 @@ def now_iso() -> str:
 MOST_TRIES = 3
 
 
+def window(held: dict) -> tuple[datetime, datetime]:
+    """(prices on, prices back) for this round: the ones set with `go`, else
+    the first Black Friday's."""
+    try:
+        on = datetime.fromisoformat(held["apply_at"]) if held.get("apply_at") else APPLY_AT
+        back = datetime.fromisoformat(held["restore_at"]) if held.get("restore_at") else RESTORE_AT
+    except ValueError:
+        return APPLY_AT, RESTORE_AT
+    return on, back
+
+
 def due(held: dict, now: datetime) -> str:
     """"apply", "restore" or "" - what the clock says to do now."""
     if not held.get("original") or held.get("cancelled"):
         return ""
-    if now >= RESTORE_AT:
+    on, back = window(held)
+    if now >= back:
         if held.get("applied_at") and not held.get("restored_at") and held.get("tries_restore", 0) < MOST_TRIES:
             return "restore"
         return ""
-    if now >= APPLY_AT and not held.get("applied_at") and held.get("tries_apply", 0) < MOST_TRIES:
+    if now >= on and not held.get("applied_at") and held.get("tries_apply", 0) < MOST_TRIES:
         return "apply"
     return ""
+
+
+_WHEN = re.compile(r"(?P<m>\d{1,2})/(?P<d>\d{1,2})(?:/(?P<y>\d{2,4}))?"
+                   r"(?:\s*(?:at\s*)?(?P<h>\d{1,2})(?::(?P<min>\d{2}))?\s*(?P<ap>am|pm|a\.m\.|p\.m\.))?",
+                   re.IGNORECASE)
+
+
+def _moment(found, *, today, end: bool) -> datetime:
+    year = int(found.group("y")) if found.group("y") else today.year
+    year += 2000 if year < 100 else 0
+    if not found.group("y") and (int(found.group("m")), int(found.group("d"))) < (today.month, today.day) \
+            and today.month - int(found.group("m")) > 6:
+        year += 1  # "1/3" said in November is January
+    if found.group("h"):
+        hour = int(found.group("h")) % 12 + (12 if found.group("ap").lower().startswith("p") else 0)
+        minute = int(found.group("min") or 0)
+    else:
+        hour, minute = (23, 59) if end else (0, 0)
+    return datetime(year, int(found.group("m")), int(found.group("d")), hour, minute, tzinfo=EASTERN)
+
+
+def read_window(said: str, *, today) -> tuple[datetime | None, datetime | None, str]:
+    """"11/30 1am to 12/1 11:59pm" -> (on, back, ""), Eastern like the
+    website. A day with no time starts at 12:00 AM and ends at 11:59 PM.
+    (None, None, why) when it can't be read."""
+    found = list(_WHEN.finditer(said or ""))
+    if len(found) != 2:
+        return None, None, "Give me both: `@RYTE sale prices go 11/30 1am to 12/2 11:59pm` (Eastern time)."
+    on, back = _moment(found[0], today=today, end=False), _moment(found[1], today=today, end=True)
+    if back <= on:
+        return None, None, "The end has to be after the start."
+    return on, back, ""
+
+
+def new_round(held: dict) -> dict:
+    """A fresh round: the last one kept under "rounds", how GHL takes a
+    change kept, everything else cleared - the restore list is read again
+    from the field as it is now."""
+    last = {key: value for key, value in held.items() if key not in ("rounds", "shape")}
+    return {"rounds": (held.get("rounds") or []) + ([last] if last.get("original") else []),
+            **({"shape": held["shape"]} if held.get("shape") else {})}
 
 
 def looks_on_sale(options: list[str]) -> bool:

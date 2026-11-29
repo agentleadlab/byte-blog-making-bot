@@ -986,8 +986,8 @@ TEAM_SAYS = re.compile(
     re.IGNORECASE)
 
 
-SALE_PRICES = re.compile(r"^\s*sale\s+prices?\b\W*(?P<what>test|go|cancel|status|on\s+now|off\s+now)?\b",
-                         re.IGNORECASE)
+SALE_PRICES = re.compile(r"^\s*sale\s+prices?\b\W*(?P<what>test|go|new|again|reset|cancel|status|on\s+now|off\s+now)?\b"
+                         r"(?P<rest>.*)$", re.IGNORECASE | re.DOTALL)
 
 
 def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
@@ -1005,8 +1005,10 @@ def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
     # The sale: Lead Type | English's prices changed and put back.
     sale = SALE_PRICES.match(text)
     if sale:
-        what = " ".join((sale.group("what") or "").casefold().split())
-        return MentionRequest(action="saleprices", brief=what.replace(" now", ""))
+        what = " ".join((sale.group("what") or "").casefold().split()).replace(" now", "")
+        what = "new" if what in ("again", "reset") else what
+        rest = " ".join((sale.group("rest") or "").split())
+        return MentionRequest(action="saleprices", brief=f"{what}|{rest}" if rest else what)
     switch = _responder_switch(text)
     if switch is not None:
         return MentionRequest(action="responder", brief=switch)
@@ -1804,7 +1806,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > lesson before asking Rook or Nova. **lessons** lists them, **forget lesson 2**
 > @RYTE **you missed Bryce Evans - paid, nobody set it up** — a miss, counted
 > @RYTE **scorecard** — my last 7 days: real catches, false alarms, misses
-> @RYTE **sale prices** — Lead Type | English: the saved list and the sale prices. **test** first, then **go** (on 1 AM Tue, back 11:59 PM Fri), **cancel**, **on now** / **off now**
+> @RYTE **sale prices** — Lead Type | English: the saved list and the sale prices. **new** starts another round, **go 11/30 1am to 12/2 11:59pm** sets it (Eastern), **cancel**, **on now** / **off now**
 > @RYTE **sheets off** — stop opening and flagging lead sheets (Google
 > suspended or down); **sheets on** to start again
 > @RYTE **pull up all FND payments** — every Payra payment with that word in

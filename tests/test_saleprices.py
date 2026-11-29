@@ -164,3 +164,52 @@ def test_friday_with_a_renamed_option(monkeypatch):
     assert worked, said
     assert fake.fields["f1"]["picklistOptions"][2] == "Final Expense Plus [FRESH - $28/Lead]"
     assert "Renamed since" in said and "added after" not in said
+
+
+def test_a_second_round_with_its_own_dates(monkeypatch):
+    """"need ryte to do the pricing again" - after Black Friday went back."""
+    import asyncio
+    from datetime import datetime as dt, timezone as tz
+
+    fake = FakeGHL(ORIGINAL, takes="options")
+    config = _wired(monkeypatch, fake)
+    client._sale_snapshot(config)
+    assert client._sale_change(config, "on")[0] and client._sale_change(config, "off")[0]
+    held = saleprices.load()
+    held["shape"] = "options"
+    saleprices.save(held)
+
+    sent = []
+
+    class Responder:
+        async def send(self, text=None, **kw):
+            sent.append(text or "")
+
+    class Channel:
+        id = 7
+
+    class Message:
+        channel = Channel()
+
+    class Bot:
+        pass
+
+    bot = Bot()
+    bot.config = config
+    monkeypatch.setattr(client, "_today", lambda config: dt(2026, 11, 29).date())
+
+    asyncio.run(client._sale_prices(bot, Responder(), Message(), "go|11/30 1am to 12/2 11:59pm"))
+    assert "round's finished" in sent[-1]
+
+    asyncio.run(client._sale_prices(bot, Responder(), Message(), "new"))
+    held = saleprices.load()
+    assert held["original"] == ORIGINAL and not held.get("applied_at") and len(held["rounds"]) == 1
+    assert held["shape"] == "options"
+
+    asyncio.run(client._sale_prices(bot, Responder(), Message(), "go|11/30 1am to 12/2 11:59pm"))
+    held = saleprices.load()
+    on, back = saleprices.window(held)
+    assert held["armed"] and on == dt(2026, 11, 30, 6, 0, tzinfo=tz.utc) and back == dt(2026, 12, 3, 4, 59, tzinfo=tz.utc)
+    assert saleprices.due(held, dt(2026, 11, 30, 5, 59, tzinfo=tz.utc)) == ""
+    assert saleprices.due(held, on) == "apply"
+    assert "Nov 30" in sent[-1] and "1:00 AM - 11:59 PM Eastern" in sent[-1]
