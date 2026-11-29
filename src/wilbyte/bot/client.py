@@ -9571,6 +9571,9 @@ def _sale_listed(held: dict) -> str:
              "✅ back to normal" if held.get("restored_at") else
              "🏷️ on sale now" if held.get("applied_at") else
              "⏰ set" if held.get("armed") else "not set - `@RYTE sale prices go` to set it")
+    if held.get("rounds") and not held.get("apply_at"):
+        lines.append("**When:** not set yet - `@RYTE sale prices go 11/30 1am to 12/2 11:59pm` (Eastern)")
+        return "\n".join(lines)
     on, back = saleprices.window(held)
     lines.append(f"**On:** {on.astimezone(zone):%a %b %-d, %-I:%M %p} · **Back:** "
                  f"{back.astimezone(zone):%a %b %-d, %-I:%M %p} Memphis time "
