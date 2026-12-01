@@ -1255,6 +1255,7 @@ async def rook_hub_pass(bot, now=None) -> None:
     state = dict(held.get("hub") or {})
     seen = dict(state.get("seen") or {})
     pending = dict(state.get("pending") or {})
+    labelled = bool(state.get("rook_labelled"))
     since = state.get("since") or ""
     if not since:
         # From now on: what Rook said before Ryte could read it isn't re-judged.
@@ -1280,6 +1281,9 @@ async def rook_hub_pass(bot, now=None) -> None:
             continue
         if not convo:
             continue
+        if rookwatch.labels_rook(convo):
+            labelled = True
+        convo = {**convo, "labelled": labelled}
         push = rookwatch.pushback(convo, seen=seen.get(key), since=since)
         found = None if push is not None else rookwatch.new_rook_text(convo, seen=seen.get(key), since=since)
         newest = rookwatch.newest_id(convo)
@@ -1303,7 +1307,7 @@ async def rook_hub_pass(bot, now=None) -> None:
         except hub.HubError as exc:
             log.warning("Couldn't read a Rook conversation: %s", exc)
             continue
-        story = rookwatch.pushback_story(convo, waiting.get("client_id"))
+        story = rookwatch.pushback_story({**(convo or {}), "labelled": labelled}, waiting.get("client_id"))
         if not story:
             continue
         await _rook_hub_ask(bot, guild, checks, key, convo, now, rook_id=story["rook_id"], text=story["text"],
@@ -1315,6 +1319,7 @@ async def rook_hub_pass(bot, now=None) -> None:
     # Kept for the conversations still moving; a week is plenty.
     state["seen"] = dict(list(seen.items())[-2000:])
     state["pending"] = pending
+    state["rook_labelled"] = labelled
     rookwatch.hub_note(held, now=now)
     await asyncio.to_thread(rookwatch.save, held)
 

@@ -286,7 +286,7 @@ AUTOMATIC = ("pipelinenudge", "invoicesweep", "startdaynag", "discordstep", "con
              "zelle", "checkout", "githubaction", "opsdoor")
 
 
-def by_rook(message: dict) -> bool:
+def by_rook(message: dict, labelled: bool = False) -> bool:
     """Sent by Rook himself. On the hub's Rook page those are the texts with no
     "Sent by" under them (Rook sends from his own phone, so nobody queued
     them) or plainly "Rook". Everything with any other "Sent by" is someone
@@ -295,7 +295,15 @@ def by_rook(message: dict) -> bool:
     even "Rook chase")."""
     if not message.get("from_me"):
         return False
-    return plain(message.get("by") or "") in ("", "rook")
+    # Once the hub labels Rook's own texts "Rook" (lead-lab-ai #4484), a text
+    # with no label is a person typing on Rook's phone - not Rook.
+    return plain(message.get("by") or "") in (("rook",) if labelled else ("", "rook"))
+
+
+def labels_rook(convo: dict) -> bool:
+    """The hub is labelling Rook's own texts: one says "Sent by Rook"."""
+    return any(isinstance(m, dict) and m.get("from_me") and plain(m.get("by") or "") == "rook"
+               for m in (convo or {}).get("messages") or [])
 
 
 def sender(message: dict) -> str:
@@ -309,11 +317,13 @@ def sender(message: dict) -> str:
     return f"{label or 'Someone on our team'} (a person on our team or an automatic text - not Rook)"
 
 
-def _who(message: dict, client: str) -> str:
+def _who(message: dict, client: str, labelled: bool = False) -> str:
     if not message.get("from_me"):
         return f"{message.get('sender_name') or client or 'Client'} (client)"
-    if by_rook(message):
+    if by_rook(message, labelled):
         return "Rook"
+    if labelled and not str(message.get("by") or "").strip():
+        return "A person on our team, typing on Rook's phone (not Rook)"
     return sender(message)
 
 
@@ -327,6 +337,7 @@ def new_rook_text(convo: dict, *, seen: int | None, since: str) -> tuple[str, li
     """Rook's newest text in a conversation that Ryte hasn't read yet - his
     run of texts in a row joined into one - and what came before it. None
     when Rook sent nothing new."""
+    labelled = bool((convo or {}).get("labelled"))
     messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
     client = ((convo or {}).get("convo") or {}).get("name") or ""
 
@@ -342,20 +353,22 @@ def new_rook_text(convo: dict, *, seen: int | None, since: str) -> tuple[str, li
         return at is not None and cutoff is not None and at > cutoff
 
     last = next((at for at in range(len(messages) - 1, -1, -1)
-                 if by_rook(messages[at]) and new(messages[at])), None)
+                 if by_rook(messages[at], labelled) and new(messages[at])), None)
     if last is None:
         return None
     first = last
-    while first > 0 and by_rook(messages[first - 1]) and new(messages[first - 1]):
+    while first > 0 and by_rook(messages[first - 1], labelled) and new(messages[first - 1]):
         first -= 1
     text = "\n".join(_said(m) for m in messages[first:last + 1] if _said(m))
-    before = [(_who(m, client), _said(m)) for m in messages[max(0, first - 12):first]]
+    before = [(_who(m, client, labelled), _said(m)) for m in messages[max(0, first - 12):first]]
     return text, before
 
 
 def newest_rook_id(convo: dict) -> int | None:
+    """The id of Rook's newest text in the conversation."""
+    labelled = bool((convo or {}).get("labelled"))
     for m in reversed((convo or {}).get("messages") or []):
-        if isinstance(m, dict) and by_rook(m):
+        if isinstance(m, dict) and by_rook(m, labelled):
             try:
                 return int(m.get("id"))
             except (TypeError, ValueError):
@@ -402,6 +415,7 @@ def pushback(convo: dict, *, seen: int | None, since: str) -> int | None:
     """A new client message that sounds like Rook's text right before it went
     wrong - its id, or None. Only when that last text from our side was
     Rook's: a complaint about Faith's or an automatic text isn't Rook's."""
+    labelled = bool((convo or {}).get("labelled"))
     messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
     cutoff = _utc(since)
     for at in range(len(messages) - 1, -1, -1):
@@ -409,7 +423,7 @@ def pushback(convo: dict, *, seen: int | None, since: str) -> int | None:
         if m.get("from_me") or not _new(m, seen, cutoff) or not TROUBLE.search(str(m.get("body") or "")):
             continue
         ours = _our_before(messages, at)
-        if ours is not None and by_rook(messages[ours]):
+        if ours is not None and by_rook(messages[ours], labelled):
             try:
                 return int(m.get("id"))
             except (TypeError, ValueError):
@@ -419,20 +433,21 @@ def pushback(convo: dict, *, seen: int | None, since: str) -> int | None:
 
 def pushback_story(convo: dict, client_id) -> dict | None:
     """Rook's text, what came before it, and the client's answer and all since."""
+    labelled = bool((convo or {}).get("labelled"))
     messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
     client = ((convo or {}).get("convo") or {}).get("name") or ""
     at = next((i for i, m in enumerate(messages) if str(m.get("id")) == str(client_id)), None)
     if at is None:
         return None
     last = _our_before(messages, at)
-    if last is None or not by_rook(messages[last]):
+    if last is None or not by_rook(messages[last], labelled):
         return None
     first = last
-    while first > 0 and by_rook(messages[first - 1]):
+    while first > 0 and by_rook(messages[first - 1], labelled):
         first -= 1
     return {"text": "\n".join(_said(m) for m in messages[first:last + 1] if _said(m)),
-            "before": [(_who(m, client), _said(m)) for m in messages[max(0, first - 12):first]],
-            "after": [(_who(m, client), _said(m)) for m in messages[last + 1:last + 13]],
+            "before": [(_who(m, client, labelled), _said(m)) for m in messages[max(0, first - 12):first]],
+            "after": [(_who(m, client, labelled), _said(m)) for m in messages[last + 1:last + 13]],
             "rook_id": messages[last].get("id")}
 
 

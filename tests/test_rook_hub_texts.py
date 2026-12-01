@@ -206,3 +206,36 @@ def test_rook_gets_five_minutes_then_ryte_asks(monkeypatch):
     assert rookwatch.load()["hub"]["pending"] == {}
     # Asked about once: the same text of Rook's isn't asked about again.
     assert rookwatch.already_asked(rookwatch.load(), 21)
+
+
+def test_once_the_hub_labels_rook_an_unlabelled_text_is_a_person():
+    """"An unlabelled text means a person typed it on the phone" (lead-lab-ai #4484)."""
+    mixed = {"convo": {"key": "+1555", "name": "Griffin Myers"}, "labelled": True, "messages": [
+        {"id": 1, "at": "2026-12-01T22:00:00+00:00", "from_me": True, "by": "Rook", "body": "hi griffin, your leads are on the new tab"},
+        {"id": 2, "at": "2026-12-01T22:01:00+00:00", "from_me": False, "by": "", "body": "where?"},
+        {"id": 3, "at": "2026-12-01T22:02:00+00:00", "from_me": True, "by": "",
+         "body": "on the second tab at the bottom of your sheet, it's called replacements"},
+    ]}
+    assert rookwatch.labels_rook(mixed)
+    assert not rookwatch.by_rook(mixed["messages"][2], labelled=True)
+    assert rookwatch.by_rook(mixed["messages"][2])                     # before the label: still Rook's
+    text, before = rookwatch.new_rook_text(mixed, seen=None, since="2026-12-01T21:00:00Z")
+    assert text.startswith("hi griffin")                                # the person's text isn't judged
+    after = {**mixed, "messages": mixed["messages"] + [
+        {"id": 4, "at": "2026-12-01T22:03:00+00:00", "from_me": False, "by": "", "body": "i can't find it"}]}
+    assert rookwatch.pushback(after, seen=3, since="2026-12-01T21:00:00Z") is None     # the person's, not Rook's
+    assert rookwatch.newest_rook_id(mixed) == 1
+
+
+def test_the_switch_is_remembered(monkeypatch):
+    checks = Channel()
+    held = rookwatch.load()
+    held.setdefault("hub", {})["since"] = "2026-12-01T19:00:00+00:00"
+    rookwatch.save(held)
+    labelled = {**JOSEPH, "messages": [JOSEPH["messages"][0], {**JOSEPH["messages"][1], "by": "Rook"}]}
+    monkeypatch.setattr(hub, "rook_changed", lambda s, since: {"as_of": "2026-12-01T20:00:00+00:00",
+                                                                "convos": [{"key": "+13365550100"}]})
+    monkeypatch.setattr(hub, "rook_convo", lambda s, key, limit=20: labelled)
+    monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: None)
+    asyncio.run(client.rook_hub_pass(_bot(checks), now=NOW))
+    assert rookwatch.load()["hub"]["rook_labelled"] is True
