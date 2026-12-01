@@ -124,3 +124,27 @@ def test_rytes_own_role_tagged_is_ryte_tagged():
     team.mentions = []
     assert not client.is_direct_mention(team, RYTE)
     assert not client.talks_to_ryte(team, CONFIG, RYTE)
+
+
+def test_rooks_channels_are_rooks():
+    """"ryte should only read and not interfere with rook": a person talking
+    to Rook in Rook's part of the server isn't talking to Ryte."""
+    merged = SimpleNamespace(id=4, name="The Goat & The Best")
+    in_category = said("pause my leads", guild=merged)
+    in_category.channel = SimpleNamespace(id=20, name="general", category=SimpleNamespace(name="Rook"))
+    assert not client.talks_to_ryte(in_category, CONFIG, RYTE)
+    by_name = said("hey rook", guild=merged)
+    by_name.channel = SimpleNamespace(id=21, name="rook-chat", category=None)
+    assert not client.talks_to_ryte(by_name, CONFIG, RYTE)
+    in_thread = said("hey", guild=merged)
+    in_thread.channel = SimpleNamespace(id=22, name="Joseph", category=None,
+                                        parent=SimpleNamespace(name="rook-sms", category=None))
+    assert not client.talks_to_ryte(in_thread, CONFIG, RYTE)
+    # Rook's own posts never reach Ryte at all.
+    rook_post = said("checklist", guild=merged, bot=True)
+    rook_post.channel = SimpleNamespace(id=10, name="general", category=SimpleNamespace(name="Ryte The Goat"))
+    assert not client.talks_to_ryte(rook_post, CONFIG, RYTE)
+    # Ryte's own channels still answered.
+    ryte_side = said("checklist", guild=merged)
+    ryte_side.channel = SimpleNamespace(id=10, name="general", category=SimpleNamespace(name="Ryte The Goat"))
+    assert client.talks_to_ryte(ryte_side, CONFIG, RYTE)

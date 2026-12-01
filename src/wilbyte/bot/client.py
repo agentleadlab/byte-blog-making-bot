@@ -1057,14 +1057,24 @@ def _talk_guild(guild, config: Config) -> bool:
     return "thegoat" in _plain_letters(getattr(guild, "name", ""))
 
 
+#: The other bots that live in Ryte The Goat, each in its own part of it.
+#: "ryte should only read and not interfere with rook" - a person talking to
+#: Rook in Rook's channels is not talking to Ryte.
+OTHER_BOTS = ("gabi", "rook")
+
+
 def _someone_elses_channel(message) -> bool:
     """A channel in another bot's part of the server - "Gabi The Best" is
-    Gabi's, in the same server as Ryte's channels. Not Ryte's to answer
-    untagged."""
+    Gabi's, Rook's category or a #rook channel is Rook's - in the same server
+    as Ryte's channels. Not Ryte's to answer untagged."""
     channel = getattr(message, "channel", None)
-    category = getattr(channel, "category", None) or getattr(getattr(channel, "parent", None), "category", None)
+    parent = getattr(channel, "parent", None)
+    category = getattr(channel, "category", None) or getattr(parent, "category", None)
     name = _plain_letters(getattr(category, "name", "") or "")
-    return bool(name) and "ryte" not in name and "gabi" in name
+    if name and "ryte" not in name and any(bot in name for bot in OTHER_BOTS):
+        return True
+    channel_name = _plain_letters(getattr(parent, "name", "") or getattr(channel, "name", "") or "")
+    return channel_name.startswith("rook")
 
 
 def _on_a_payment(message) -> bool:
