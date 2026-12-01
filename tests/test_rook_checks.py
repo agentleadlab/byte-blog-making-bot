@@ -257,3 +257,16 @@ def test_when_rook_was_right_ryte_learns_it(monkeypatch):
     assert held["posted"][0]["who_was_right"] == "rook"
     assert "Two orders under different emails" in rookwatch.rules(held)
     assert "Rook was right" in rookwatch.summary(held)
+
+
+def test_the_teams_rules_for_rook_are_checked():
+    """"yes add them to ryte" - the rules given to Rook, and a short name for each kind."""
+    for rule in ("Repeat a change back", "closest yes", "cheapest if wrong", "\"Approved\" is not \"done\"",
+                 "drop that explanation", "Honor STOP", "Plain words", "A hand-off to the team"):
+        assert rule in rookwatch.RULES, rule
+    assert "Tre's rule, on purpose" in rookwatch.RULES                   # the AI label is never a mistake
+    assert set(rookwatch.SHORT) == set(rookwatch.KINDS)
+    assert rookwatch.TOOL["input_schema"]["properties"]["kind"]["enum"] == list(rookwatch.KINDS)
+    held = {"posted": [{"at": datetime.now(timezone.utc).isoformat(), "kind": "broken_link", "what": "x"},
+                       {"at": datetime.now(timezone.utc).isoformat(), "kind": "broken_link", "what": "y"}]}
+    assert "wrong or broken link 2" in rookwatch.summary(held)

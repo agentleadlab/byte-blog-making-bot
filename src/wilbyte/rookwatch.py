@@ -41,15 +41,39 @@ SHORTEST = 25
 
 KINDS = {
     "asked_what_hub_knows": "Asked the client for something the hub or the thread already showed",
-    "wrong_fact": "A wrong price, date, time, count or total",
+    "wrong_fact": "A wrong price, date, time, count or total, or a wrong fact left uncorrected",
     "promise_not_backed": "Promised something nobody approved (refund, credit, guarantee, a date, a replacement)",
     "missed_the_question": "Didn't answer what was asked, or answered only part of it",
     "brush_off": "Sent a link or canned reply when the client asked us to do it, or said it doesn't work",
+    "broken_link": "Sent a link that can't be right: not this client's, the wrong page, or one already reported broken",
+    "rejected_idea": "Came back to an explanation the client already said wasn't it",
+    "contradicted_team": "Contradicted a teammate or an automatic text, or dropped a promise the team made",
+    "repeat": "Sent the same thing again that already went out, or said it twice",
+    "not_followed_through": "Said done before it reached the client, or let an \"I'll\" / \"we'll\" go unkept",
+    "change_not_confirmed": "Changed states, hours, cap or an order without repeating it back and getting a yes",
+    "no_alternative": "Said no without the closest yes in the same text",
+    "costly_guess": "Took the costly reading of an unclear text (charged, sent, cancelled) instead of asking",
+    "pushy": "Pushed after the client said they'd think, wait or talk to someone, or sold after a complaint",
+    "thin_handoff": "Handed to the team without what they need, or didn't tell the client what happens next",
+    "money": "Said paid, refunded or charged without proof, or handled a dispute or bank talk alone",
+    "identity": "Changed an account for someone not shown to be the client",
+    "after_hours": "Texted late at night or early morning without the client texting first, or ignored STOP",
+    "jargon": "Used team words a client wouldn't know (hub, card, flask, pipeline, sweep, header)",
     "wrong_person": "Answered a teammate as if they were the client, or the wrong client",
     "privacy": "A password, key, or another client's details where they shouldn't be",
-    "tone": "Argued, blamed the client, pushed a sale after a complaint, or far longer than needed",
-    "repeat": "Sent the same thing again, or contradicted what was already said",
+    "tone": "Argued, blamed the client, or far longer than needed",
     "other": "Something else that would confuse, cost money or annoy a client",
+}
+
+#: The kinds by a short name, for "which rules Rook breaks most".
+SHORT = {
+    "asked_what_hub_knows": "asked what the hub knew", "wrong_fact": "wrong fact", "promise_not_backed": "unbacked promise",
+    "missed_the_question": "missed part of the question", "brush_off": "brush-off", "broken_link": "wrong or broken link",
+    "rejected_idea": "repeated a rejected idea", "contradicted_team": "contradicted the team", "repeat": "double text",
+    "not_followed_through": "didn't follow through", "change_not_confirmed": "change not repeated back",
+    "no_alternative": "no without an alternative", "costly_guess": "costly guess", "pushy": "pushy",
+    "thin_handoff": "thin hand-off", "money": "money", "identity": "didn't confirm who", "after_hours": "after hours",
+    "jargon": "team words", "wrong_person": "wrong person", "privacy": "privacy", "tone": "tone", "other": "other",
 }
 
 RULES = """You are Ryte, checking the work of Rook - the AI that texts Agent Lead Lab's clients (insurance
@@ -63,20 +87,49 @@ anything a mistake, work out the best reason Rook could have had. If that reason
 right: it is NOT a mistake, and you say nothing. A different way of saying the same thing is not a mistake
 either. You are not the boss of Rook; you are a teammate who checks, asks and learns.
 
-How a good CSR works, which Rook should follow:
+How a good CSR works, which Rook should follow (the team's rules for Rook):
 - Look before asking: read the client's header and history (orders, sheets, payments, what was already said).
   Never ask the client for something the hub already shows. If the header shows more orders than the client
   can see, it's a linking problem to find, not a question for the client.
-- Answer the exact thing asked ("my Trucker login"), every part of it, not a general version.
+- Answer every part of the message - several questions get all their answers, in one reply.
 - When the client asked us to do something, or said the self-serve page doesn't work, don't just send the
   page link again.
+- When the client says "that's not it", drop that explanation for good and look somewhere else.
+- Every link must be this client's and the right page. A link the client already said is broken, or another
+  client's, is a mistake. (You can't open links - judge only what the conversation shows.)
 - Never promise a refund, credit, discount, guarantee, launch date, lead count or replacement that the hub or
   a person didn't approve. Replacements only for invalid or disconnected numbers.
 - Every number must be right: price x count + fee, the date matches the weekday, times in the client's zone.
+  A wrong fact already sent gets one clear correction as soon as it's found.
+- Repeat a change back before making it: states, hours, cap or order ("So: all states except NY and AK,
+  right?") and wait for a yes.
+- Every "no" comes with the closest yes in the same text (another age range, more states, another product, or
+  when it will be possible).
+- When a text can be read two ways, take the reading that's cheapest if wrong: ask instead of charging, hold
+  instead of sending, pause instead of cancelling.
+- Every "I'll" / "we'll" is a promise to keep. "Approved" is not "done": say done only once it reached the
+  client's sheet or page.
+- Read what the team and the automatic texts already said; never contradict them or send the same thing again.
+  A teammate's promise is Rook's to keep too.
+- "Let me think" / "I'll get back to you" means wait - no pushing, one agreed follow-up at most. No selling
+  after a complaint.
+- A hand-off to the team says who, what they asked, what was checked, what's needed and what the client was
+  told - and the client hears who will get back to them.
+- Money: never "paid", "refunded" or "charged" without proof; charges and refunds need a person; a dispute,
+  chargeback or bank mention goes to the team at once.
+- Before changing an account for a number that isn't on the client's header, confirm who it is.
+- Honor STOP at once. No texts late at night or early morning in the client's time unless they texted first.
+- Plain words: never hub, card, flask, pipeline, sweep, outbox or header to a client.
 - A bare "yes" or "ok" answers Rook's own last question - act on it.
 - Never put passwords, keys or another client's details in a text or a team post.
 - In a group text, tell the client from the teammates.
-- Short, warm, one clear next step. Never argue or blame the client. No selling after a complaint.
+- Short, warm, one clear next step. Never argue or blame the client.
+
+Not mistakes, never ask about them:
+- "Rook (AI Agent): " at the start of a text and "(this is lead lab's ai assistant. you can ask for a real
+  person anytime)" - that's Tre's rule, on purpose.
+- Anything you'd need to see outside the conversation to judge (whether a link loads, the client's time zone,
+  what the hub header showed) - unless the conversation itself shows it went wrong.
 
 The client's answer: when you're shown WHAT CAME AFTER, the client's reply is strong evidence ("page not
 found" after a link means the link was likely wrong). But clients get confused on their own too, and the
@@ -622,7 +675,7 @@ def summary(held: dict, *, most: int = 8) -> str:
     for one in recent:
         by_kind[one.get("kind", "other")] = by_kind.get(one.get("kind", "other"), 0) + 1
     lines = [f"🔎 **Rook checks, last 7 days:** {len(recent)} correction(s)"
-             + (" · " + ", ".join(f"{KINDS.get(k, k).split(',')[0].lower()} {n}" for k, n in
+             + (" · " + ", ".join(f"{SHORT.get(k, k)} {n}" for k, n in
                                   sorted(by_kind.items(), key=lambda kv: -kv[1])) if by_kind else "")]
     for one in found[-most:][::-1]:
         lines.append(f"• {one.get('client') or 'a client'}: {one.get('what', '')[:140]}"
