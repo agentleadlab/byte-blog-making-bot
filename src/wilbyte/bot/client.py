@@ -1107,8 +1107,11 @@ async def _rook_talks(bot, message, held: dict, said: str, now) -> None:
             return
         settled = bool((got or {}).get("settled"))
         lesson = str((got or {}).get("lesson") or "").strip() if settled else ""
+        right = str((got or {}).get("who_was_right") or "unclear")
+        taught = str((got or {}).get("ryte_learned") or "").strip()
         last = one.get("ryte_turns", 0) + 1 >= rookwatch.MOST_RYTE_TURNS
-        text = reply + (f"\n✅ **Lesson:** {lesson}" if lesson else "") + (
+        text = reply + (f"\n📝 **What I learned:** {taught}" if taught else "") + (
+            f"\n✅ **Lesson:** {lesson}" if lesson else "") + (
             "\n-# That's my last word on this one - the team can pick it up from here." if last and not settled else "")
         sent = await message.reply(text[:1990], mention_author=True,
                                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
@@ -1116,7 +1119,10 @@ async def _rook_talks(bot, message, held: dict, said: str, now) -> None:
         one = rookwatch.talk_of(held, answered)
         if one is not None:
             rookwatch.ryte_said(one, str(getattr(sent, "id", "")), reply, settled=settled or last, lesson=lesson)
-            await asyncio.to_thread(rookwatch.save, held)
+            one["who_was_right"] = right
+        if taught:
+            rookwatch.learned(held, taught, now)
+        await asyncio.to_thread(rookwatch.save, held)
         return
     # Rook asking Ryte something: tagged, and not a reply. A reply to anything
     # but a conversation (say, Ryte's answer to an earlier question) gets
@@ -1254,9 +1260,9 @@ async def rook_hub_pass(bot, now=None) -> None:
         rookwatch.judged(held, now)
         await asyncio.to_thread(rookwatch.save, held)
         verdict = await asyncio.to_thread(
-            rytevoice._ask_claude, bot.config, rookwatch.RULES,
+            rytevoice._ask_claude, bot.config, rookwatch.rules(held),
             "ROOK TEXTING A CLIENT, from the hub's Rook page.\n" + rookwatch.asked(text, before), rookwatch.TOOL)
-        if not verdict or not verdict.get("mistake") or float(verdict.get("confidence") or 0) < rookwatch.SURE_ENOUGH:
+        if not rookwatch.worth_asking(verdict):
             continue
         verdict = {**verdict, "client": verdict.get("client") or (convo.get("convo") or {}).get("name") or ""}
         kind = str(verdict.get("kind") or "other")
@@ -1309,8 +1315,8 @@ async def rook_post(bot, message) -> None:
         rookwatch.judged(held, now)
         await asyncio.to_thread(rookwatch.save, held)
         verdict = await asyncio.to_thread(
-            rytevoice._ask_claude, bot.config, rookwatch.RULES, rookwatch.asked(said, before), rookwatch.TOOL)
-        if not verdict or not verdict.get("mistake") or float(verdict.get("confidence") or 0) < rookwatch.SURE_ENOUGH:
+            rytevoice._ask_claude, bot.config, rookwatch.rules(held), rookwatch.asked(said, before), rookwatch.TOOL)
+        if not rookwatch.worth_asking(verdict):
             return
         kind = str(verdict.get("kind") or "other")
         place = str(getattr(channel, "id", ""))

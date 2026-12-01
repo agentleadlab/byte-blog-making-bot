@@ -85,7 +85,7 @@ def test_a_mistake_is_asked_about_once(monkeypatch):
     asyncio.run(client.rook_post(bot, post))
     assert len(checks.sent) == 1
     said = checks.sent[0]
-    assert said.startswith("<@777>") and "Why did you do that?" in said and "Joseph Grezmak" in said
+    assert said.startswith("<@777>") and "What were you thinking here?" in said and "🤔" in said and "Joseph Grezmak" in said
     assert work.sent == []                       # never in Rook's channel
     # The same kind in the same place isn't said again for 6 hours.
     asyncio.run(client.rook_post(bot, _post(guild, work, "what email did you use for the trucker order joseph?", id=2)))
@@ -229,3 +229,31 @@ def test_finds_rook_from_the_channel():
     checks = Channel(50, "💬│ʀᴏᴏᴋ-ǫᴄ", [SimpleNamespace(author=PERSON), SimpleNamespace(author=ROOK)])
     guild = SimpleNamespace(members=[])
     assert asyncio.run(client._rook_in(guild, checks)) is ROOK
+
+
+def test_says_nothing_when_rook_could_be_right(monkeypatch):
+    """"i dont want ryte correcting rook when rook is right all along"."""
+    maybe = {**VERDICT, "confidence": 0.95, "rook_could_be_right": True,
+             "rooks_reason": "The header may have shown two orders under different emails."}
+    bot, guild, work, checks = _setup(monkeypatch, maybe)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    assert checks.sent == []
+    assert not rookwatch.worth_asking({**VERDICT, "confidence": 0.8})        # not sure enough
+    assert rookwatch.worth_asking({**VERDICT, "rook_could_be_right": False})
+
+
+def test_when_rook_was_right_ryte_learns_it(monkeypatch):
+    """"i want them to both learn and exchange why they think the way they did"."""
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    _talking(monkeypatch, [{"reply": "You're right, I missed that.", "settled": True, "who_was_right": "rook",
+                            "lesson": "When the header shows orders under two emails, ask which one they log in with.",
+                            "ryte_learned": "Two orders under different emails is a real reason to ask for the email."}])
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "The header showed two orders under different emails.",
+                                            ref=SimpleNamespace(message_id=9001), id=3)))
+    said = checks.sent[-1]
+    assert "You're right" in said and "📝 **What I learned:**" in said and "✅ **Lesson:**" in said
+    held = rookwatch.load()
+    assert held["posted"][0]["who_was_right"] == "rook"
+    assert "Two orders under different emails" in rookwatch.rules(held)
+    assert "Rook was right" in rookwatch.summary(held)

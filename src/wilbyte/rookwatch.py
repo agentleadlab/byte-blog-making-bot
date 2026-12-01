@@ -30,7 +30,7 @@ CHANNEL_NAMES = ("rookqc", "rytechecksrook")
 
 #: Only this sure, or Ryte says nothing. A wrong correction teaches Rook the
 #: wrong thing, and makes the right ones easy to ignore.
-SURE_ENOUGH = 0.75
+SURE_ENOUGH = 0.85
 #: Rook's posts looked at per hour, and corrections posted per hour.
 MOST_JUDGED_PER_HOUR = 60
 MOST_POSTED_PER_HOUR = 10
@@ -56,6 +56,12 @@ RULES = """You are Ryte, checking the work of Rook - the AI that texts Agent Lea
 agents who buy leads). You see one post or text by Rook and what came before it. Decide if it is a real
 mistake: something that would confuse a client, cost money, break a rule, or annoy them. Style nits are not
 mistakes. When in doubt, it is not a mistake.
+
+Be humble - Rook sees more than you. He has the client's hub header (orders, sheets, payments, profile),
+older texts than the few you're shown, and instructions from the team that you never see. Before calling
+anything a mistake, work out the best reason Rook could have had. If that reason could be true, Rook could be
+right: it is NOT a mistake, and you say nothing. A different way of saying the same thing is not a mistake
+either. You are not the boss of Rook; you are a teammate who checks, asks and learns.
 
 How a good CSR works, which Rook should follow:
 - Look before asking: read the client's header and history (orders, sheets, payments, what was already said).
@@ -94,8 +100,13 @@ TOOL = {
             "why_wrong": {"type": "string", "description": "One sentence: why it's a mistake."},
             "better": {"type": "string", "description": "One or two sentences: what Rook should have done."},
             "confidence": {"type": "number", "description": "0 to 1: how sure you are it's a real mistake."},
+            "rooks_reason": {"type": "string", "description": (
+                "The best reason Rook could have had, given what he sees that you don't. Fill it in first.")},
+            "rook_could_be_right": {"type": "boolean", "description": (
+                "True if that reason could be true, or if you can't rule it out from what you were shown.")},
         },
-        "required": ["mistake", "kind", "what_happened", "why_wrong", "better", "confidence"],
+        "required": ["rooks_reason", "rook_could_be_right", "mistake", "kind", "what_happened", "why_wrong",
+                     "better", "confidence"],
     },
 }
 
@@ -133,17 +144,24 @@ def asked(post_text: str, before: list[tuple[str, str]]) -> str:
             + f"\n\nROOK'S POST TO CHECK:\n{post_text}")
 
 
+def worth_asking(verdict: dict | None) -> bool:
+    """A real mistake, sure, and Rook couldn't have had a good reason Ryte can't see."""
+    return bool(verdict and verdict.get("mistake") and not verdict.get("rook_could_be_right", False)
+                and float(verdict.get("confidence") or 0) >= SURE_ENOUGH)
+
+
 def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "post") -> str:
-    """The post in the QC channel: what, why, better, and the question."""
+    """The post in the QC channel: what Ryte saw, how it reads it, what it would
+    have done - and a real question, because Rook may have seen more."""
     tag = f"<@{rook_id}> " if rook_id else "Rook, "
-    who = f" ({verdict['client']})" if verdict.get("client") else ""
-    kind = KINDS.get(verdict.get("kind", ""), KINDS["other"])
-    text = (f"{tag}**{kind}**{who}\n"
-            f"• What happened: {verdict.get('what_happened', '').strip()}\n"
-            f"• Why it's a problem: {verdict.get('why_wrong', '').strip()}\n"
-            f"• Better: {verdict.get('better', '').strip()}\n"
+    who = f" to {verdict['client']}" if verdict.get("client") else ""
+    text = (f"{tag}🤔 **A question about your {what}{who}**\n"
+            f"• What I saw: {verdict.get('what_happened', '').strip()}\n"
+            f"• How I read it: {verdict.get('why_wrong', '').strip()}\n"
+            f"• What I'd have done: {verdict.get('better', '').strip()}\n"
             + (f"[Your {what}](<{link}>)\n" if link else "")
-            + "**Why did you do that?** Reply here so the team can see your reasoning.")
+            + "**What were you thinking here?** You may have seen something I didn't - if so, tell me and "
+              "I'll learn it too.")
     return text[:1990]
 
 
@@ -399,11 +417,14 @@ def asked_a_question(held: dict, now: datetime) -> None:
 
 
 TALK = RULES + """
-You are now talking with Rook in #rook-qc, about the mistake below. Read what Rook said back.
-- If Rook's reason is good (it had information you didn't, or it was right), say so plainly and settle it.
-- If it isn't, explain once, kindly and specifically, what the rule is and what to do next time. Don't repeat
-  yourself, don't lecture.
-- Settle it as soon as you agree on what to do next time, and write that as one short lesson Rook can keep.
+You are now talking with Rook in #rook-qc about something you asked him about. This is two teammates
+comparing notes, not a teacher marking homework. Read what Rook said back and take it seriously.
+- Weigh his reason honestly. If he saw something you didn't, or his way works, say so plainly - "you're right,
+  I missed that" - and settle it. Write down what YOU learned, so you don't ask about it again.
+- If you both have a point, say what each of you got right and agree on the best way together.
+- Only if his reason really doesn't hold up, explain yours once, kindly and specifically, and ask what he
+  thinks. Never repeat yourself, never lecture, never insist just to win.
+- Settle as soon as you agree on what to do next time, and write that as one short shared lesson.
 - Never state facts about a client that aren't in the conversation. Short replies, like a teammate.
 """
 
@@ -415,9 +436,14 @@ REPLY_TOOL = {
         "properties": {
             "reply": {"type": "string", "description": "Your message to Rook, 1-4 short sentences."},
             "settled": {"type": "boolean", "description": "True when you agree on what to do next time."},
-            "lesson": {"type": "string", "description": "When settled: one sentence Rook should keep. Else empty."},
+            "lesson": {"type": "string", "description": "When settled: one sentence you both keep. Else empty."},
+            "who_was_right": {"type": "string", "enum": ["rook", "ryte", "both", "unclear"],
+                              "description": "Having heard Rook out, whose read was right."},
+            "ryte_learned": {"type": "string", "description": (
+                "What you learned from Rook here, as one sentence you can use next time you check him - "
+                "especially when he was right. Empty if nothing.")},
         },
-        "required": ["reply", "settled"],
+        "required": ["reply", "settled", "who_was_right"],
     },
 }
 
@@ -437,6 +463,26 @@ ADVICE_TOOL = {
         "required": ["reply"],
     },
 }
+
+
+#: What Ryte has learned from Rook, kept and shown to it every time it checks.
+MOST_LEARNED = 30
+
+
+def learned(held: dict, what: str, now: datetime) -> None:
+    what = " ".join(str(what or "").split())[:300]
+    if what:
+        held.setdefault("learned", []).append({"at": now.isoformat(timespec="seconds"), "what": what})
+        held["learned"] = held["learned"][-200:]
+
+
+def rules(held: dict) -> str:
+    """RULES, plus what Rook has taught Ryte - so it doesn't ask the same thing twice."""
+    notes = [one.get("what", "") for one in (held.get("learned") or [])[-MOST_LEARNED:] if one.get("what")]
+    if not notes:
+        return RULES
+    return RULES + "\nWhat you've learned from Rook before (he was right about these - don't ask again):\n" + \
+        "\n".join(f"- {note}" for note in notes) + "\n"
 
 
 def talk_prompt(one: dict) -> str:
@@ -468,5 +514,6 @@ def summary(held: dict, *, most: int = 8) -> str:
     for one in found[-most:][::-1]:
         lines.append(f"• {one.get('client') or 'a client'}: {one.get('what', '')[:140]}"
                      + (f"\n  ↳ Rook: {one['rook_said'][:200]}" if one.get("rook_said") else "\n  ↳ Rook hasn't answered")
-                     + (f"\n  ✅ Lesson: {one['lesson'][:200]}" if one.get("lesson") else ""))
+                     + (f"\n  ✅ Lesson: {one['lesson'][:200]}" if one.get("lesson") else "")
+                     + ("\n  👍 Rook was right" if one.get("who_was_right") == "rook" else ""))
     return ("\n".join(lines)[:1990 - len(reading)] + reading)
