@@ -1,0 +1,133 @@
+"""Ryte reads Rook's texts from the hub's read-only doors and asks about real
+mistakes in #rook-qc. It never sends anything to the hub or to a client."""
+
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import httpx
+
+from wilbyte import hub, rookwatch, rytevoice
+from wilbyte.bot import client
+
+ROOK = SimpleNamespace(id=777, bot=True, name="Rook", display_name="Rook", global_name=None)
+SECRETS = SimpleNamespace(hub_api_token="t" * 20, hub_api_url="", discord_talk_guild_id="4")
+NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
+
+JOSEPH = {"convo": {"key": "+13365550100", "name": "Joseph Grezmak", "phone": "+13365550100", "is_group": False},
+          "messages": [
+              {"id": 10, "at": "2026-12-01T19:58:00+00:00", "from_me": False, "by": "",
+               "body": "can you send me the link to login to my Trucker IUL leads", "files": 0},
+              {"id": 11, "at": "2026-12-01T19:59:00+00:00", "from_me": True, "by": "",
+               "body": "gotcha joseph, what email did you use for your trucker iul order?", "files": 0},
+          ]}
+
+
+def test_who_sent_it():
+    assert rookwatch.by_rook({"from_me": True, "by": ""})
+    assert rookwatch.by_rook({"from_me": True, "by": "Rook"})
+    assert not rookwatch.by_rook({"from_me": True, "by": "Faith (Rook app)"})
+    assert not rookwatch.by_rook({"from_me": True, "by": "invoice sweep"})
+    assert not rookwatch.by_rook({"from_me": False, "by": ""})
+
+
+def test_new_rook_text():
+    since = "2026-12-01T19:00:00+00:00"
+    text, before = rookwatch.new_rook_text(JOSEPH, seen=None, since=since)
+    assert text.startswith("gotcha joseph") and before[0][0] == "Joseph Grezmak (client)"
+    assert rookwatch.new_rook_text(JOSEPH, seen=11, since=since) is None          # already read
+    assert rookwatch.new_rook_text(JOSEPH, seen=None, since="2026-12-01T19:59:30Z") is None   # before Ryte started
+    # A teammate's text isn't Rook's.
+    team = {**JOSEPH, "messages": [JOSEPH["messages"][0], {**JOSEPH["messages"][1], "by": "Faith (Rook app)"}]}
+    assert rookwatch.new_rook_text(team, seen=None, since=since) is None
+
+
+def test_reads_with_the_key_in_a_header_and_by_key(monkeypatch):
+    seen = {}
+
+    def get(url, params=None, headers=None, timeout=None):
+        seen.update(url=url, params=params, headers=headers)
+        return httpx.Response(200, json={"ok": True, **JOSEPH}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(hub.httpx, "get", get)
+    assert hub.rook_convo(SECRETS, "+13365550100")["convo"]["name"] == "Joseph Grezmak"
+    assert seen["url"] == "https://hub.agentleadlab.com/distro/api/readonly/rook/convo"
+    assert seen["params"]["key"] == "+13365550100" and "t" * 20 not in seen["url"]
+    assert seen["headers"]["Authorization"] == "Bearer " + "t" * 20
+    assert hub.rook_page(SECRETS, "+13365550100") == "https://hub.agentleadlab.com/distro/rook/?c=%2B13365550100"
+
+
+class Channel:
+    def __init__(self):
+        self.id, self.name, self.parent, self.sent = 50, "💬│ʀᴏᴏᴋ-ǫᴄ", None, []
+
+    def history(self, **kw):
+        async def gen():
+            if False:
+                yield None
+        return gen()
+
+    async def send(self, text, **kw):
+        self.sent.append(text)
+        return SimpleNamespace(id=9000 + len(self.sent))
+
+
+def _bot(checks):
+    guild = SimpleNamespace(id=4, name="The Goat & The Best", text_channels=[checks], members=[ROOK])
+    return SimpleNamespace(config=SimpleNamespace(secrets=SECRETS), guilds=[guild])
+
+
+VERDICT = {"mistake": True, "kind": "asked_what_hub_knows", "client": "",
+           "what_happened": "Asked Joseph which email he used.", "why_wrong": "The hub already had it.",
+           "better": "Look it up, then send the link.", "confidence": 0.9}
+
+
+def test_a_pass_asks_about_a_real_mistake(monkeypatch):
+    checks = Channel()
+    bot = _bot(checks)
+    asked = []
+    monkeypatch.setattr(hub, "rook_changed", lambda s, since: {
+        "as_of": "2026-12-01T20:00:00+00:00", "convos": [{"key": "+13365550100", "last_from_me": True}]})
+    monkeypatch.setattr(hub, "rook_convo", lambda s, key, limit=20: JOSEPH)
+    monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: asked.append(a[2]) or VERDICT)
+
+    asyncio.run(client.rook_hub_pass(bot, now=NOW))          # first pass: only notes where to start
+    assert checks.sent == [] and rookwatch.load()["hub"]["since"]
+    held = rookwatch.load()
+    held["hub"]["since"] = "2026-12-01T19:00:00+00:00"
+    rookwatch.save(held)
+
+    asyncio.run(client.rook_hub_pass(bot, now=NOW))
+    assert len(checks.sent) == 1
+    said = checks.sent[0]
+    assert said.startswith("<@777>") and "Joseph Grezmak" in said and "[Your text](<https://hub.agentleadlab.com" in said
+    assert "ROOK TEXTING A CLIENT" in asked[0] and "Joseph Grezmak (client)" in asked[0]
+    held = rookwatch.load()
+    assert held["hub"]["seen"]["+13365550100"] == 11 and held["hub"]["since"] == "2026-12-01T20:00:00+00:00"
+    assert "last read" in rookwatch.summary(held)
+
+    # The same texts again: already read, nothing new.
+    asyncio.run(client.rook_hub_pass(bot, now=NOW))
+    assert len(checks.sent) == 1 and len(asked) == 1
+
+
+def test_a_refused_key_is_said_in_the_summary(monkeypatch):
+    checks = Channel()
+    bot = _bot(checks)
+    held = rookwatch.load()
+    held.setdefault("hub", {})["since"] = "2026-12-01T19:00:00+00:00"
+    rookwatch.save(held)
+
+    def refused(s, since):
+        raise hub.HubError("The hub refused RYTE's key for Rook's conversations.")
+    monkeypatch.setattr(hub, "rook_changed", refused)
+    asyncio.run(client.rook_hub_pass(bot, now=NOW))
+    assert checks.sent == []
+    assert "isn't working" in rookwatch.summary(rookwatch.load())
+
+
+def test_switched_off_reads_nothing(monkeypatch):
+    checks = Channel()
+    rookwatch.switch(True)
+    monkeypatch.setattr(hub, "rook_changed", lambda *a: (_ for _ in ()).throw(AssertionError("read while off")))
+    asyncio.run(client.rook_hub_pass(_bot(checks), now=NOW))
+    rookwatch.switch(False)

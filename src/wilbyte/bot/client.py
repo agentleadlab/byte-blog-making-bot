@@ -407,6 +407,8 @@ class WilByteBot(discord.Client):
             # once Nova's read-only key is in .env.
             if getattr(self.config.secrets, "hub_api_token", None):
                 _also_running(self.loop.create_task(hub_check_loop(self)))
+                # Rook's texts to clients, checked; mistakes asked about in #rook-qc.
+                _also_running(self.loop.create_task(rook_hub_loop(self)))
                 # The setups going live, on the Ryte Checklist card.
                 if getattr(self.config.secrets, "trello_key", None) and not CHECKLIST_PAUSED:
                     _also_running(self.loop.create_task(setup_check_pass_loop(self)))
@@ -1181,6 +1183,101 @@ async def _rook_practice(bot, responder, message) -> None:
     await responder.send(f"🧪 Practice correction posted in {where}"
                          + ("" if rook else " - but I couldn't find Rook in the server to tag")
                          + ". When Rook replies, I'll answer, up to 3 times, ending with a ✅ Lesson.")
+
+
+def _talk_guild_of(bot):
+    return next((g for g in getattr(bot, "guilds", None) or [] if _talk_guild(g, bot.config)), None)
+
+
+async def rook_hub_loop(bot) -> None:
+    """Rook's texts to clients, read from the hub once a minute and checked;
+    a real mistake asked about in #rook-qc. Read only - nothing is sent to
+    the hub or to a client, ever."""
+    while not bot.is_closed():
+        try:
+            await rook_hub_pass(bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Couldn't check Rook's texts on the hub", exc_info=True)
+        await asyncio.sleep(60)
+
+
+async def rook_hub_pass(bot, now=None) -> None:
+    from .. import hub, rytevoice, rookwatch
+
+    if rookwatch.switched_off():
+        return
+    guild = _talk_guild_of(bot)
+    checks = _rook_checks_channel(guild)
+    if checks is None:
+        return
+    now = now or datetime.now(timezone.utc)
+    held = await asyncio.to_thread(rookwatch.load)
+    state = dict(held.get("hub") or {})
+    seen = dict(state.get("seen") or {})
+    since = state.get("since") or ""
+    if not since:
+        # From now on: what Rook said before Ryte could read it isn't re-judged.
+        held.setdefault("hub", {})["since"] = now.astimezone(timezone.utc).isoformat(timespec="seconds")
+        await asyncio.to_thread(rookwatch.save, held)
+        return
+    try:
+        got = await asyncio.to_thread(hub.rook_changed, bot.config.secrets, since)
+    except hub.HubError as exc:
+        rookwatch.hub_note(held, error=str(exc))
+        await asyncio.to_thread(rookwatch.save, held)
+        return
+    convos = [c for c in got.get("convos") or [] if isinstance(c, dict) and c.get("key")]
+    if len(convos) > rookwatch.HUB_PASS_MOST:
+        log.info("Rook's texts: %d conversations changed, reading the newest %d",
+                 len(convos), rookwatch.HUB_PASS_MOST)
+    for one in convos[:rookwatch.HUB_PASS_MOST]:
+        key = str(one["key"])
+        try:
+            convo = await asyncio.to_thread(hub.rook_convo, bot.config.secrets, key, limit=rookwatch.HUB_CONTEXT)
+        except hub.HubError as exc:
+            log.warning("Couldn't read a Rook conversation: %s", exc)
+            continue
+        if not convo:
+            continue
+        found = rookwatch.new_rook_text(convo, seen=seen.get(key), since=since)
+        newest = rookwatch.newest_id(convo)
+        if newest is not None:
+            seen[key] = newest
+        if not found:
+            continue
+        text, before = found
+        held = await asyncio.to_thread(rookwatch.load)
+        if not rookwatch.worth_judging(text) or not rookwatch.room_to_judge(held, now):
+            continue
+        rookwatch.judged(held, now)
+        await asyncio.to_thread(rookwatch.save, held)
+        verdict = await asyncio.to_thread(
+            rytevoice._ask_claude, bot.config, rookwatch.RULES,
+            "ROOK TEXTING A CLIENT, from the hub's Rook page.\n" + rookwatch.asked(text, before), rookwatch.TOOL)
+        if not verdict or not verdict.get("mistake") or float(verdict.get("confidence") or 0) < rookwatch.SURE_ENOUGH:
+            continue
+        verdict = {**verdict, "client": verdict.get("client") or (convo.get("convo") or {}).get("name") or ""}
+        kind = str(verdict.get("kind") or "other")
+        held = await asyncio.to_thread(rookwatch.load)
+        if not rookwatch.room_to_post(held, now, kind=kind, place=key):
+            continue
+        rook = await _rook_in(guild, checks)
+        sent = await checks.send(
+            rookwatch.correction(verdict, rook_id=getattr(rook, "id", None),
+                                 link=hub.rook_page(bot.config.secrets, key), what="text"),
+            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+        rookwatch.posted(held, now, kind=kind, place=key, rook_post="", correction_id=str(getattr(sent, "id", "")),
+                         verdict=verdict)
+        await asyncio.to_thread(rookwatch.save, held)
+    held = await asyncio.to_thread(rookwatch.load)
+    state = held.setdefault("hub", {})
+    state["since"] = got.get("as_of") or since
+    # Kept for the conversations still moving; a week is plenty.
+    state["seen"] = dict(list(seen.items())[-2000:])
+    rookwatch.hub_note(held, now=now)
+    await asyncio.to_thread(rookwatch.save, held)
 
 
 async def rook_post(bot, message) -> None:

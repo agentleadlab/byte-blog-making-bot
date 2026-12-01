@@ -426,3 +426,61 @@ def remember(keys: dict, path: Path | None = None) -> None:
     spare = where.with_suffix(".tmp")
     spare.write_text(json.dumps(held, indent=1), encoding="utf-8")
     spare.replace(where)
+
+
+# ------------------------------------------------- Rook's text conversations
+#
+# "how can ryte access this" - the hub's Rook page, as JSON: two GET-only
+# doors (lead-lab-ai #4482) behind the same read-only key as /api/agents.
+# Secrets in the texts arrive already hidden. Ryte only reads.
+
+ROOK_DOORS = "/api/readonly/rook"
+
+
+def _root(secrets) -> str:
+    """https://hub.agentleadlab.com/distro - from HUB_API_URL when set."""
+    url = (getattr(secrets, "hub_api_url", "") or "").strip() or DEFAULT_URL
+    return url.split("/api/")[0].rstrip("/")
+
+
+def rook_page(secrets, key: str) -> str:
+    """The conversation on the hub's Rook page, for a person to open."""
+    from urllib.parse import quote
+
+    return f"{_root(secrets)}/rook/?c={quote(str(key or ''), safe='')}"
+
+
+def _rook_get(secrets, door: str, params: dict, *, timeout: float = 20.0) -> dict | None:
+    """One read. None for a 404 (no such conversation). HubError otherwise,
+    never with the token in it."""
+    token = (getattr(secrets, "hub_api_token", "") or "").strip()
+    if not token:
+        raise HubError("No HUB_API_TOKEN in .env - the hub's read-only key goes there.")
+    try:
+        reply = httpx.get(f"{_root(secrets)}{ROOK_DOORS}/{door}", params=params, timeout=timeout,
+                          headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise HubError(f"Couldn't reach the hub: {type(exc).__name__}") from None
+    if reply.status_code in (401, 403):
+        raise HubError("The hub refused RYTE's key for Rook's conversations - check HUB_API_TOKEN "
+                       "against the hub's READONLY_API_TOKEN.")
+    if reply.status_code == 404:
+        return None
+    if reply.status_code >= 400:
+        raise HubError(f"The hub answered {reply.status_code} for Rook's {door}.")
+    try:
+        body = reply.json()
+    except ValueError:
+        raise HubError("The hub's answer wasn't JSON.") from None
+    return body if isinstance(body, dict) else None
+
+
+def rook_changed(secrets, since: str) -> dict:
+    """{as_of, convos: [{key, name, last_at, last_from_me, ...}]}, newest first."""
+    return _rook_get(secrets, "changed", {"since": since}) or {"as_of": "", "convos": []}
+
+
+def rook_convo(secrets, key: str, *, limit: int = 20) -> dict | None:
+    """{convo: {key, name, ...}, messages: [{id, at, from_me, by, body, ...}]}, oldest first.
+    By key, not phone, so no number sits in the hub's request log."""
+    return _rook_get(secrets, "convo", {"key": key, "limit": limit})

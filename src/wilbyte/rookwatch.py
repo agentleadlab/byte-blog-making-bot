@@ -53,7 +53,7 @@ KINDS = {
 }
 
 RULES = """You are Ryte, checking the work of Rook - the AI that texts Agent Lead Lab's clients (insurance
-agents who buy leads). You see one post by Rook in Discord and what came before it. Decide if it is a real
+agents who buy leads). You see one post or text by Rook and what came before it. Decide if it is a real
 mistake: something that would confuse a client, cost money, break a rule, or annoy them. Style nits are not
 mistakes. When in doubt, it is not a mistake.
 
@@ -127,7 +127,7 @@ def asked(post_text: str, before: list[tuple[str, str]]) -> str:
             + f"\n\nROOK'S POST TO CHECK:\n{post_text}")
 
 
-def correction(verdict: dict, *, rook_id: int | None, link: str) -> str:
+def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "post") -> str:
     """The post in the QC channel: what, why, better, and the question."""
     tag = f"<@{rook_id}> " if rook_id else "Rook, "
     who = f" ({verdict['client']})" if verdict.get("client") else ""
@@ -136,7 +136,7 @@ def correction(verdict: dict, *, rook_id: int | None, link: str) -> str:
             f"• What happened: {verdict.get('what_happened', '').strip()}\n"
             f"• Why it's a problem: {verdict.get('why_wrong', '').strip()}\n"
             f"• Better: {verdict.get('better', '').strip()}\n"
-            + (f"[Your post]({link})\n" if link else "")
+            + (f"[Your {what}](<{link}>)\n" if link else "")
             + "**Why did you do that?** Reply here so the team can see your reasoning.")
     return text[:1990]
 
@@ -229,6 +229,94 @@ def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, 
                            "client": verdict.get("client", ""), "what": verdict.get("what_happened", ""),
                            "better": verdict.get("better", ""), "rook_said": "",
                            "turns": [{"who": "Ryte", "said": verdict.get("why_wrong", "")}], "ids": []})
+
+
+# ------------------------------------------------- Rook's texts, from the hub
+
+#: Conversations read in one pass; more than this in a minute waits for none -
+#: the newest are read, the rest skipped, and said in the log.
+HUB_PASS_MOST = 10
+#: Messages read around Rook's text.
+HUB_CONTEXT = 20
+
+
+def _utc(said) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(said or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def by_rook(message: dict) -> bool:
+    """Sent by Rook himself - not a teammate in the Rook app ("Faith (Rook app)")
+    and not one of the hub's automatic texts ("invoice sweep"). The hub leaves
+    `by` empty for what Rook sends from his own phone."""
+    if not message.get("from_me"):
+        return False
+    who = plain(message.get("by") or "")
+    return not who or (who.startswith("rook") and "rookapp" not in who)
+
+
+def _who(message: dict, client: str) -> str:
+    if not message.get("from_me"):
+        return f"{message.get('sender_name') or client or 'Client'} (client)"
+    if by_rook(message):
+        return "Rook"
+    return f"{message.get('by') or 'Team'} (our side, not Rook)"
+
+
+def _said(message: dict) -> str:
+    body = str(message.get("body") or "").strip()
+    files = int(message.get("files") or 0)
+    return (body + (f" [{files} file(s)]" if files else "")).strip()
+
+
+def new_rook_text(convo: dict, *, seen: int | None, since: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """Rook's newest text in a conversation that Ryte hasn't read yet - his
+    run of texts in a row joined into one - and what came before it. None
+    when Rook sent nothing new."""
+    messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
+    client = ((convo or {}).get("convo") or {}).get("name") or ""
+
+    cutoff = _utc(since)
+
+    def new(m: dict) -> bool:
+        if seen is not None:
+            try:
+                return int(m.get("id")) > int(seen)
+            except (TypeError, ValueError):
+                pass
+        at = _utc(m.get("at"))
+        return at is not None and cutoff is not None and at > cutoff
+
+    last = next((at for at in range(len(messages) - 1, -1, -1)
+                 if by_rook(messages[at]) and new(messages[at])), None)
+    if last is None:
+        return None
+    first = last
+    while first > 0 and by_rook(messages[first - 1]) and new(messages[first - 1]):
+        first -= 1
+    text = "\n".join(_said(m) for m in messages[first:last + 1] if _said(m))
+    before = [(_who(m, client), _said(m)) for m in messages[max(0, first - 12):first]]
+    return text, before
+
+
+def newest_id(convo: dict) -> int | None:
+    ids = []
+    for m in (convo or {}).get("messages") or []:
+        try:
+            ids.append(int(m.get("id")))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return max(ids) if ids else None
+
+
+def hub_note(held: dict, *, error: str = "", now: datetime | None = None) -> None:
+    hub = held.setdefault("hub", {})
+    hub["error"] = error
+    if not error and now is not None:
+        hub["read_at"] = now.isoformat(timespec="seconds")
 
 
 #: Ryte's replies in one conversation with Rook. The cap is what makes two
@@ -334,9 +422,13 @@ def talk_prompt(one: dict) -> str:
 
 def summary(held: dict, *, most: int = 8) -> str:
     """`@RYTE rook checks` - the latest corrections and what Rook said."""
+    hub = held.get("hub") or {}
+    reading = ("\n⚠️ **Reading Rook's texts on the hub isn't working:** " + hub["error"] if hub.get("error") else
+               f"\n📱 Reading Rook's texts on the hub - last read {hub['read_at'][11:16]} UTC" if hub.get("read_at") else
+               "\n📱 Not reading Rook's texts on the hub yet.")
     found = held.get("posted") or []
     if not found:
-        return "🔎 No corrections for Rook yet."
+        return "🔎 No corrections for Rook yet." + reading
     week = datetime.now(timezone.utc) - timedelta(days=7)
     recent = [one for one in found if (_at(one.get("at")) or week) >= week]
     by_kind = {}
@@ -349,4 +441,4 @@ def summary(held: dict, *, most: int = 8) -> str:
         lines.append(f"• {one.get('client') or 'a client'}: {one.get('what', '')[:140]}"
                      + (f"\n  ↳ Rook: {one['rook_said'][:200]}" if one.get("rook_said") else "\n  ↳ Rook hasn't answered")
                      + (f"\n  ✅ Lesson: {one['lesson'][:200]}" if one.get("lesson") else ""))
-    return "\n".join(lines)[:1990]
+    return ("\n".join(lines)[:1990 - len(reading)] + reading)
