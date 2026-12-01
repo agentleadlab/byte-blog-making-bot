@@ -24,11 +24,33 @@ JOSEPH = {"convo": {"key": "+13365550100", "name": "Joseph Grezmak", "phone": "+
 
 
 def test_who_sent_it():
+    """"its not only rook responding ... Sent by hub admin means it came from faith"."""
     assert rookwatch.by_rook({"from_me": True, "by": ""})
     assert rookwatch.by_rook({"from_me": True, "by": "Rook"})
-    assert not rookwatch.by_rook({"from_me": True, "by": "Faith (Rook app)"})
-    assert not rookwatch.by_rook({"from_me": True, "by": "invoice sweep"})
+    for someone_else in ("Hub admin", "Faith", "pipeline nudge", "Nova | Re-Order", "Lead Lab profile (setup done)",
+                         "Lead Lab profile login (Santiago)", "Rook chase", "invoice sweep"):
+        assert not rookwatch.by_rook({"from_me": True, "by": someone_else}), someone_else
     assert not rookwatch.by_rook({"from_me": False, "by": ""})
+    assert rookwatch.sender({"by": "Hub admin"}).startswith("Faith (a person")
+    assert rookwatch.sender({"by": "pipeline nudge"}) == 'Automatic text "pipeline nudge"'
+    assert rookwatch.sender({"by": "Nova | Re-Order"}).startswith("Automatic text")
+    assert "not Rook" in rookwatch.sender({"by": "Santiago"})
+
+
+def test_faiths_texts_are_never_judged():
+    tanner = {"convo": {"key": "+1555", "name": "Tanner"}, "messages": [
+        {"id": 1, "at": "2026-12-01T21:50:00+00:00", "from_me": False, "by": "", "body": "can you lift my cap?"},
+        {"id": 2, "at": "2026-12-01T21:52:00+00:00", "from_me": True, "by": "Hub admin",
+         "body": "Got it, your cap has been removed on our end"},
+        {"id": 3, "at": "2026-12-01T22:24:00+00:00", "from_me": True, "by": "Hub admin",
+         "body": "Awesome, thank you Tanner!! I'll let the team know you signed so they can get your 75 vets set up"},
+    ]}
+    assert rookwatch.new_rook_text(tanner, seen=None, since="2026-12-01T00:00:00Z") is None
+    # When Rook does answer after Faith, Faith's texts are there - as Faith's.
+    tanner["messages"].append({"id": 4, "at": "2026-12-01T22:30:00+00:00", "from_me": True, "by": "",
+                               "body": "your 75 vets order is waiting on your contract, here's the link"})
+    text, before = rookwatch.new_rook_text(tanner, seen=None, since="2026-12-01T00:00:00Z")
+    assert text.startswith("your 75 vets") and before[-1][0].startswith("Faith (a person")
 
 
 def test_new_rook_text():

@@ -72,6 +72,12 @@ How a good CSR works, which Rook should follow:
 - In a group text, tell the client from the teammates.
 - Short, warm, one clear next step. Never argue or blame the client. No selling after a complaint.
 
+Who sent what: the client's number is shared by Rook, the team and the hub's automatic texts. Only the lines
+marked "Rook" are Rook's. Faith and other people on the team, and automatic texts (nudges, re-order texts,
+login texts), are not Rook - never blame Rook for them, and never call their texts Rook's mistakes. Rook is
+answerable only for ROOK'S POST TO CHECK. It is a mistake, though, if Rook contradicts or repeats what a
+teammate or an automatic text already told the client, or ignores a promise a teammate made.
+
 If it is a mistake, say plainly what happened, why it's wrong, and what Rook should have done instead.
 """
 
@@ -248,14 +254,36 @@ def _utc(said) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
+#: "Sent by Hub admin means it came from faith" - the hub's admin login.
+PEOPLE = {"hubadmin": "Faith"}
+
+#: The hub's automatic texts, by the start of their "Sent by" label.
+AUTOMATIC = ("pipelinenudge", "invoicesweep", "startdaynag", "discordstep", "contractchase", "rookchase",
+             "nova", "leadlabprofile", "reorder", "agedsheet", "enzo", "luna", "kiki", "orix", "timer",
+             "zelle", "checkout", "githubaction", "opsdoor")
+
+
 def by_rook(message: dict) -> bool:
-    """Sent by Rook himself - not a teammate in the Rook app ("Faith (Rook app)")
-    and not one of the hub's automatic texts ("invoice sweep"). The hub leaves
-    `by` empty for what Rook sends from his own phone."""
+    """Sent by Rook himself. On the hub's Rook page those are the texts with no
+    "Sent by" under them (Rook sends from his own phone, so nobody queued
+    them) or plainly "Rook". Everything with any other "Sent by" is someone
+    else: Faith ("Hub admin"), a teammate in the Rook app, or an automatic
+    text ("pipeline nudge", "Nova | Re-Order", "Lead Lab profile (setup done)",
+    even "Rook chase")."""
     if not message.get("from_me"):
         return False
-    who = plain(message.get("by") or "")
-    return not who or (who.startswith("rook") and "rookapp" not in who)
+    return plain(message.get("by") or "") in ("", "rook")
+
+
+def sender(message: dict) -> str:
+    """Who on our side sent a text that isn't Rook's, in words for Claude."""
+    label = str(message.get("by") or "").strip()
+    key = plain(label)
+    if key in PEOPLE:
+        return f"{PEOPLE[key]} (a person on our team, as \"{label}\")"
+    if key.startswith(AUTOMATIC):
+        return f"Automatic text \"{label}\""
+    return f"{label or 'Someone on our team'} (a person on our team or an automatic text - not Rook)"
 
 
 def _who(message: dict, client: str) -> str:
@@ -263,7 +291,7 @@ def _who(message: dict, client: str) -> str:
         return f"{message.get('sender_name') or client or 'Client'} (client)"
     if by_rook(message):
         return "Rook"
-    return f"{message.get('by') or 'Team'} (our side, not Rook)"
+    return sender(message)
 
 
 def _said(message: dict) -> str:
