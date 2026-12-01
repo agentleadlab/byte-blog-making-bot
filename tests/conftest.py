@@ -43,6 +43,8 @@ def _said_nothing_yet(tmp_path, monkeypatch):
     from wilbyte.bot import client as _client
     monkeypatch.setattr(_client, "CHARGEBACK_AUTO", False)
     monkeypatch.setattr(_client, "_BUILT_PATH", tmp_path / "rebuttals-built.json")
+    from wilbyte import rookwatch as _rookwatch
+    monkeypatch.setattr(_rookwatch, "PATH", tmp_path / "rook-checks.json")
     from wilbyte import saleprices as _saleprices
     monkeypatch.setattr(_saleprices, "PATH", tmp_path / "sale-prices.json")
     from wilbyte import lessons as _lessons

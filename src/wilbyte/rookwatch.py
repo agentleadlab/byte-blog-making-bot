@@ -1,0 +1,246 @@
+"""Ryte checks Rook's work on Discord, and asks him why.
+
+"basically i want ryte to notice rooks mistake and correct him on the
+discord channel and ask him why he did that" - and "ryte should only read and
+not interfere with rook". So Ryte reads what Rook posts in The Goat & The
+Best, and when a post is a real mistake - one that would confuse a client,
+cost money or annoy them - he says so in his own QC channel, tags Rook, and
+asks why. Rook's answer is kept. Ryte never texts a client, never posts in
+Rook's channels, and never answers a bot, so the two can't talk in a loop.
+
+Pure here: what counts as Rook, the rules Claude judges by, the limits and
+the memory. Reading Discord and posting lives in `bot.client`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .state import _state_dir
+
+PATH = _state_dir() / "rook-checks.json"
+
+#: The QC channel in The Goat & The Best, in plain letters: "💬│ʀᴏᴏᴋ-ǫᴄ"
+#: under Rook x Ryte. Only ever looked for in that server - the Growth
+#: server's #rook-qc is a different channel, and Ryte only reads that one.
+CHANNEL_NAMES = ("rookqc", "rytechecksrook")
+
+#: Only this sure, or Ryte says nothing. A wrong correction teaches Rook the
+#: wrong thing, and makes the right ones easy to ignore.
+SURE_ENOUGH = 0.75
+#: Rook's posts looked at per hour, and corrections posted per hour.
+MOST_JUDGED_PER_HOUR = 60
+MOST_POSTED_PER_HOUR = 10
+#: The same kind of mistake in the same place is said once in this long.
+SAME_AGAIN_AFTER = timedelta(hours=6)
+#: Posts this short are left alone - "ok", a ✅.
+SHORTEST = 25
+
+KINDS = {
+    "asked_what_hub_knows": "Asked the client for something the hub or the thread already showed",
+    "wrong_fact": "A wrong price, date, time, count or total",
+    "promise_not_backed": "Promised something nobody approved (refund, credit, guarantee, a date, a replacement)",
+    "missed_the_question": "Didn't answer what was asked, or answered only part of it",
+    "brush_off": "Sent a link or canned reply when the client asked us to do it, or said it doesn't work",
+    "wrong_person": "Answered a teammate as if they were the client, or the wrong client",
+    "privacy": "A password, key, or another client's details where they shouldn't be",
+    "tone": "Argued, blamed the client, pushed a sale after a complaint, or far longer than needed",
+    "repeat": "Sent the same thing again, or contradicted what was already said",
+    "other": "Something else that would confuse, cost money or annoy a client",
+}
+
+RULES = """You are Ryte, checking the work of Rook - the AI that texts Agent Lead Lab's clients (insurance
+agents who buy leads). You see one post by Rook in Discord and what came before it. Decide if it is a real
+mistake: something that would confuse a client, cost money, break a rule, or annoy them. Style nits are not
+mistakes. When in doubt, it is not a mistake.
+
+How a good CSR works, which Rook should follow:
+- Look before asking: read the client's header and history (orders, sheets, payments, what was already said).
+  Never ask the client for something the hub already shows. If the header shows more orders than the client
+  can see, it's a linking problem to find, not a question for the client.
+- Answer the exact thing asked ("my Trucker login"), every part of it, not a general version.
+- When the client asked us to do something, or said the self-serve page doesn't work, don't just send the
+  page link again.
+- Never promise a refund, credit, discount, guarantee, launch date, lead count or replacement that the hub or
+  a person didn't approve. Replacements only for invalid or disconnected numbers.
+- Every number must be right: price x count + fee, the date matches the weekday, times in the client's zone.
+- A bare "yes" or "ok" answers Rook's own last question - act on it.
+- Never put passwords, keys or another client's details in a text or a team post.
+- In a group text, tell the client from the teammates.
+- Short, warm, one clear next step. Never argue or blame the client. No selling after a complaint.
+
+If it is a mistake, say plainly what happened, why it's wrong, and what Rook should have done instead.
+"""
+
+TOOL = {
+    "name": "check_rook",
+    "description": "Your verdict on Rook's post.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "mistake": {"type": "boolean", "description": "True only for a real mistake."},
+            "kind": {"type": "string", "enum": list(KINDS)},
+            "client": {"type": "string", "description": "The client it was about, if you can tell. Else empty."},
+            "what_happened": {"type": "string", "description": "One sentence: what Rook did."},
+            "why_wrong": {"type": "string", "description": "One sentence: why it's a mistake."},
+            "better": {"type": "string", "description": "One or two sentences: what Rook should have done."},
+            "confidence": {"type": "number", "description": "0 to 1: how sure you are it's a real mistake."},
+        },
+        "required": ["mistake", "kind", "what_happened", "why_wrong", "better", "confidence"],
+    },
+}
+
+
+def plain(text: str) -> str:
+    """Letters and digits only, small caps folded: "💬│ʀᴏᴏᴋ-ǫᴄ" -> "rookqc"."""
+    from .fancy import plain as unstyled
+
+    return re.sub(r"[^a-z0-9]", "", unstyled(str(text or "")).casefold())
+
+
+def is_rook(author) -> bool:
+    """A bot called Rook."""
+    if not getattr(author, "bot", False):
+        return False
+    names = (getattr(author, "name", ""), getattr(author, "display_name", ""), getattr(author, "global_name", ""))
+    return any(plain(name).startswith("rook") for name in names if name)
+
+
+def is_checks_channel(channel) -> bool:
+    for one in (channel, getattr(channel, "parent", None)):
+        if one is not None and plain(getattr(one, "name", "")) in CHANNEL_NAMES:
+            return True
+    return False
+
+
+def worth_judging(text: str) -> bool:
+    return len(" ".join(str(text or "").split())) >= SHORTEST
+
+
+def asked(post_text: str, before: list[tuple[str, str]]) -> str:
+    """What Claude is shown: the conversation, oldest first, then Rook's post."""
+    lines = [f"{who}: {said}" for who, said in before if str(said or "").strip()]
+    return ("WHAT CAME BEFORE (oldest first):\n" + ("\n".join(lines) if lines else "(nothing)")
+            + f"\n\nROOK'S POST TO CHECK:\n{post_text}")
+
+
+def correction(verdict: dict, *, rook_id: int | None, link: str) -> str:
+    """The post in the QC channel: what, why, better, and the question."""
+    tag = f"<@{rook_id}> " if rook_id else "Rook, "
+    who = f" ({verdict['client']})" if verdict.get("client") else ""
+    kind = KINDS.get(verdict.get("kind", ""), KINDS["other"])
+    text = (f"{tag}**{kind}**{who}\n"
+            f"• What happened: {verdict.get('what_happened', '').strip()}\n"
+            f"• Why it's a problem: {verdict.get('why_wrong', '').strip()}\n"
+            f"• Better: {verdict.get('better', '').strip()}\n"
+            + (f"[Your post]({link})\n" if link else "")
+            + "**Why did you do that?** Reply here so the team can see your reasoning.")
+    return text[:1990]
+
+
+def switched_off() -> bool:
+    """`@RYTE rook checks off`, kept until `@RYTE rook checks on`."""
+    from . import prefs
+
+    try:
+        return bool(prefs.load().get("rook_checks_off"))
+    except Exception:
+        return False
+
+
+def switch(off: bool) -> None:
+    from . import prefs
+
+    held = prefs.load()
+    if off:
+        held["rook_checks_off"] = True
+    else:
+        held.pop("rook_checks_off", None)
+    prefs.save(held)
+
+
+# ------------------------------------------------------------------ memory
+
+def load(path: Path | None = None) -> dict:
+    try:
+        held = json.loads((path or PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = {}
+    if not isinstance(held, dict):
+        held = {}
+    held.setdefault("judged", [])
+    held.setdefault("posted", [])
+    return held
+
+
+def save(held: dict, path: Path | None = None) -> None:
+    held["judged"] = held["judged"][-500:]
+    held["posted"] = held["posted"][-500:]
+    where = path or PATH
+    where.parent.mkdir(parents=True, exist_ok=True)
+    spare = where.with_suffix(".tmp")
+    spare.write_text(json.dumps(held, indent=1), encoding="utf-8")
+    spare.replace(where)
+
+
+def _at(said: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(said))
+    except ValueError:
+        return None
+
+
+def room_to_judge(held: dict, now: datetime) -> bool:
+    hour = now - timedelta(hours=1)
+    return sum(1 for one in held["judged"] if (_at(one) or now) >= hour) < MOST_JUDGED_PER_HOUR
+
+
+def room_to_post(held: dict, now: datetime, *, kind: str, place: str) -> bool:
+    hour = now - timedelta(hours=1)
+    if sum(1 for one in held["posted"] if (_at(one.get("at")) or now) >= hour) >= MOST_POSTED_PER_HOUR:
+        return False
+    return not any(one.get("kind") == kind and one.get("place") == place
+                   and (_at(one.get("at")) or now) >= now - SAME_AGAIN_AFTER for one in held["posted"])
+
+
+def judged(held: dict, now: datetime) -> None:
+    held["judged"].append(now.isoformat(timespec="seconds"))
+
+
+def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, correction_id: str,
+           verdict: dict) -> None:
+    held["posted"].append({"at": now.isoformat(timespec="seconds"), "kind": kind, "place": place,
+                           "rook_post": rook_post, "correction": correction_id,
+                           "client": verdict.get("client", ""), "what": verdict.get("what_happened", ""),
+                           "better": verdict.get("better", ""), "rook_said": ""})
+
+
+def rook_answered(held: dict, correction_id: str, said: str) -> bool:
+    """Rook's reply to a correction, kept beside it. True when it matched one."""
+    for one in reversed(held["posted"]):
+        if one.get("correction") == correction_id:
+            one["rook_said"] = (one.get("rook_said", "") + "\n" + str(said or "")).strip()[:1500]
+            return True
+    return False
+
+
+def summary(held: dict, *, most: int = 8) -> str:
+    """`@RYTE rook checks` - the latest corrections and what Rook said."""
+    found = held.get("posted") or []
+    if not found:
+        return "🔎 No corrections for Rook yet."
+    week = datetime.now(timezone.utc) - timedelta(days=7)
+    recent = [one for one in found if (_at(one.get("at")) or week) >= week]
+    by_kind = {}
+    for one in recent:
+        by_kind[one.get("kind", "other")] = by_kind.get(one.get("kind", "other"), 0) + 1
+    lines = [f"🔎 **Rook checks, last 7 days:** {len(recent)} correction(s)"
+             + (" · " + ", ".join(f"{KINDS.get(k, k).split(',')[0].lower()} {n}" for k, n in
+                                  sorted(by_kind.items(), key=lambda kv: -kv[1])) if by_kind else "")]
+    for one in found[-most:][::-1]:
+        lines.append(f"• {one.get('client') or 'a client'}: {one.get('what', '')[:140]}"
+                     + (f"\n  ↳ Rook: {one['rook_said'][:200]}" if one.get("rook_said") else "\n  ↳ Rook hasn't answered"))
+    return "\n".join(lines)[:1990]

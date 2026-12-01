@@ -555,6 +555,11 @@ class WilByteBot(discord.Client):
             return
         if not getattr(message.author, "bot", False) and _in_setup_guild(self, getattr(message, "guild", None)):
             _order_note_posted(self, message)
+        # Rook's posts in The Goat & The Best: checked, and a real mistake
+        # asked about in #rook-qc there. Read only - never answered.
+        if _is_rook_post(message, self.config):
+            _also_running(self.loop.create_task(rook_post(self, message)))
+            return
         # An aged order's payment: its card made from the Payra invoice's note.
         if (AGED_FROM_INVOICE and getattr(message.author, "bot", False)
                 and _in_setup_guild(self, getattr(message, "guild", None)) and _aged_payment(message)):
@@ -1061,6 +1066,81 @@ def _talk_guild(guild, config: Config) -> bool:
 #: "ryte should only read and not interfere with rook" - a person talking to
 #: Rook in Rook's channels is not talking to Ryte.
 OTHER_BOTS = ("gabi", "rook")
+
+
+# ------------------------------------------------------------- Rook checks
+
+def _is_rook_post(message, config: Config) -> bool:
+    from .. import rookwatch
+
+    return rookwatch.is_rook(getattr(message, "author", None)) and _talk_guild(getattr(message, "guild", None), config)
+
+
+def _rook_checks_channel(guild):
+    """#rook-qc in The Goat & The Best, under Rook x Ryte."""
+    from .. import rookwatch
+
+    for channel in getattr(guild, "text_channels", None) or []:
+        if rookwatch.is_checks_channel(channel):
+            return channel
+    return None
+
+
+async def rook_post(bot, message) -> None:
+    """One post by Rook: his answer to a correction, kept - or his work,
+    checked, and a real mistake asked about. Nothing else, ever."""
+    from .. import rytevoice, rookwatch
+
+    try:
+        now = datetime.now(timezone.utc)
+        held = await asyncio.to_thread(rookwatch.load)
+        channel = getattr(message, "channel", None)
+        said = (getattr(message, "content", "") or "").strip()
+        if rookwatch.is_checks_channel(channel):
+            ref = getattr(message, "reference", None)
+            answered = str(getattr(ref, "message_id", "") or "")
+            if answered and rookwatch.rook_answered(held, answered, said):
+                await asyncio.to_thread(rookwatch.save, held)
+            return
+        if rookwatch.switched_off() or not rookwatch.worth_judging(said):
+            return
+        if not rookwatch.room_to_judge(held, now):
+            return
+        before = []
+        try:
+            async for older in channel.history(limit=12, before=message):
+                who = getattr(older.author, "display_name", "") or getattr(older.author, "name", "")
+                kind = " (Rook)" if rookwatch.is_rook(older.author) else (" (bot)" if older.author.bot else "")
+                before.append((f"{who}{kind}", _all_text(older)))
+        except Exception:
+            log.warning("Couldn't read what came before Rook's post", exc_info=True)
+        before.reverse()
+        rookwatch.judged(held, now)
+        await asyncio.to_thread(rookwatch.save, held)
+        verdict = await asyncio.to_thread(
+            rytevoice._ask_claude, bot.config, rookwatch.RULES, rookwatch.asked(said, before), rookwatch.TOOL)
+        if not verdict or not verdict.get("mistake") or float(verdict.get("confidence") or 0) < rookwatch.SURE_ENOUGH:
+            return
+        kind = str(verdict.get("kind") or "other")
+        place = str(getattr(channel, "id", ""))
+        held = await asyncio.to_thread(rookwatch.load)
+        if not rookwatch.room_to_post(held, now, kind=kind, place=place):
+            return
+        checks = _rook_checks_channel(getattr(message, "guild", None))
+        if checks is None:
+            log.warning("Rook made a mistake and there's no #rook-qc in The Goat & The Best to say so")
+            return
+        sent = await checks.send(
+            rookwatch.correction(verdict, rook_id=getattr(message.author, "id", None),
+                                 link=getattr(message, "jump_url", "")),
+            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+        rookwatch.posted(held, now, kind=kind, place=place, rook_post=str(getattr(message, "id", "")),
+                         correction_id=str(getattr(sent, "id", "")), verdict=verdict)
+        await asyncio.to_thread(rookwatch.save, held)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("Couldn't check Rook's post")
 
 
 def _someone_elses_channel(message) -> bool:
@@ -1916,6 +1996,18 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                 else:
                     await responder.send(scorecard.said(scorecard.score(
                         rookqc.recalled(), now=datetime.now(timezone.utc)))[:1990])
+                return
+
+            if request.action == "rookchecks":
+                from .. import rookwatch
+
+                if request.brief in ("off", "on"):
+                    rookwatch.switch(request.brief == "off")
+                    await responder.send("🔕 **Rook checks are off.** I won't look at Rook's posts until "
+                                         "`@RYTE rook checks on`." if request.brief == "off" else
+                                         "🔎 **Rook checks are on.** I'll ask Rook about real mistakes in #rook-qc.")
+                else:
+                    await responder.send(rookwatch.summary(await asyncio.to_thread(rookwatch.load)))
                 return
 
             if request.action == "saleprices":

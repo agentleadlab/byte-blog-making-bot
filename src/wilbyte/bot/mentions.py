@@ -1002,6 +1002,10 @@ def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
     # agent's: "when do I go live" is the launch question everywhere else.
     if _opens_with(text, ("respond",)):
         return MentionRequest(action="respond", brief=_strip_word(text, ("respond",)))
+    # "i want ryte to notice rooks mistake and correct him".
+    checks = re.match(r"^\s*rook\s+(?:checks?|qc)\b\W*(?P<how>on|off)?\s*[.!?]*\s*$", text, re.IGNORECASE)
+    if checks:
+        return MentionRequest(action="rookchecks", brief=(checks.group("how") or "").casefold())
     # The sale: Lead Type | English's prices changed and put back.
     sale = SALE_PRICES.match(text)
     if sale:
@@ -1806,6 +1810,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > lesson before asking Rook or Nova. **lessons** lists them, **forget lesson 2**
 > @RYTE **you missed Bryce Evans - paid, nobody set it up** — a miss, counted
 > @RYTE **scorecard** — my last 7 days: real catches, false alarms, misses
+> @RYTE **rook checks** — the mistakes I've asked Rook about in #rook-qc and what he said · **rook checks off** / **on**
 > @RYTE **sale prices** — Lead Type | English: the saved list and the sale prices. **new** starts another round, **go 11/30 1am to 12/2 11:59pm** sets it (Eastern), **cancel**, **on now** / **off now**
 > @RYTE **sheets off** — stop opening and flagging lead sheets (Google
 > suspended or down); **sheets on** to start again
