@@ -153,3 +153,56 @@ def test_switched_off_reads_nothing(monkeypatch):
     monkeypatch.setattr(hub, "rook_changed", lambda *a: (_ for _ in ()).throw(AssertionError("read while off")))
     asyncio.run(client.rook_hub_pass(_bot(checks), now=NOW))
     rookwatch.switch(False)
+
+
+BAYLEE = {"convo": {"key": "+13365550199", "name": "Baylee Broderick"}, "messages": [
+    {"id": 20, "at": "2026-12-01T21:31:00+00:00", "from_me": False, "by": "",
+     "body": "for a replacement lead but where would I find it ?"},
+    {"id": 21, "at": "2026-12-01T21:32:00+00:00", "from_me": True, "by": "",
+     "body": "you can request a replacement right on your page and see where it is: https://my.agentleadlab.com/replace"},
+    {"id": 22, "at": "2026-12-01T21:44:00+00:00", "from_me": False, "by": "",
+     "body": "When I click on that link it says page not found 😭"},
+]}
+
+
+def test_a_client_saying_it_went_wrong_is_noticed():
+    """"When I click on that link it says page not found" - Rook's text, looked at again."""
+    assert rookwatch.pushback(BAYLEE, seen=21, since="2026-12-01T21:40:00Z") == 22
+    story = rookwatch.pushback_story(BAYLEE, 22)
+    assert "my.agentleadlab.com/replace" in story["text"] and story["rook_id"] == 21
+    assert "page not found" in rookwatch.asked_after(story["text"], story["before"], story["after"])
+    # Already read, or a happy answer: nothing.
+    assert rookwatch.pushback(BAYLEE, seen=22, since="2026-12-01T21:40:00Z") is None
+    happy = {**BAYLEE, "messages": BAYLEE["messages"][:2] + [{**BAYLEE["messages"][2], "body": "found it, thanks!"}]}
+    assert rookwatch.pushback(happy, seen=21, since="2026-12-01T21:40:00Z") is None
+    # After Faith's text, not Rook's: not Rook's to answer for.
+    faiths = {**BAYLEE, "messages": [BAYLEE["messages"][0], {**BAYLEE["messages"][1], "by": "Hub admin"},
+                                     BAYLEE["messages"][2]]}
+    assert rookwatch.pushback(faiths, seen=21, since="2026-12-01T21:40:00Z") is None
+
+
+def test_rook_gets_five_minutes_then_ryte_asks(monkeypatch):
+    checks = Channel()
+    bot = _bot(checks)
+    asked = []
+    held = rookwatch.load()
+    held.setdefault("hub", {}).update(since="2026-12-01T21:40:00+00:00", seen={"+13365550199": 21})
+    rookwatch.save(held)
+    monkeypatch.setattr(hub, "rook_changed", lambda s, since: {
+        "as_of": "2026-12-01T21:45:00+00:00", "convos": [{"key": "+13365550199"}]})
+    monkeypatch.setattr(hub, "rook_convo", lambda s, key, limit=20: BAYLEE)
+    monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: asked.append(a[2]) or {
+        **VERDICT, "kind": "wrong_fact", "what_happened": "Sent Baylee a replacement link that doesn't open."})
+
+    at = datetime(2026, 12, 1, 21, 45, tzinfo=timezone.utc)
+    asyncio.run(client.rook_hub_pass(bot, now=at))
+    assert checks.sent == [] and asked == []                       # Rook's five minutes
+    assert rookwatch.load()["hub"]["pending"]["+13365550199"]["client_id"] == 22
+
+    monkeypatch.setattr(hub, "rook_changed", lambda s, since: {"as_of": "2026-12-01T21:51:00+00:00", "convos": []})
+    asyncio.run(client.rook_hub_pass(bot, now=at.replace(minute=51)))
+    assert len(checks.sent) == 1 and "Baylee Broderick" in checks.sent[0]
+    assert "WHAT CAME AFTER" in asked[0] and "page not found" in asked[0]
+    assert rookwatch.load()["hub"]["pending"] == {}
+    # Asked about once: the same text of Rook's isn't asked about again.
+    assert rookwatch.already_asked(rookwatch.load(), 21)

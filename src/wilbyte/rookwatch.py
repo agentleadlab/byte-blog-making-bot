@@ -78,6 +78,11 @@ How a good CSR works, which Rook should follow:
 - In a group text, tell the client from the teammates.
 - Short, warm, one clear next step. Never argue or blame the client. No selling after a complaint.
 
+The client's answer: when you're shown WHAT CAME AFTER, the client's reply is strong evidence ("page not
+found" after a link means the link was likely wrong). But clients get confused on their own too, and the
+problem may be on our side, not Rook's (a page that's down). Still work out Rook's side first. If Rook already
+caught it and fixed it himself in what came after, only ask when there's a lesson worth keeping.
+
 Who sent what: the client's number is shared by Rook, the team and the hub's automatic texts. Only the lines
 marked "Rook" are Rook's. Faith and other people on the team, and automatic texts (nudges, re-order texts,
 login texts), are not Rook - never blame Rook for them, and never call their texts Rook's mistakes. Rook is
@@ -346,6 +351,99 @@ def new_rook_text(convo: dict, *, seen: int | None, since: str) -> tuple[str, li
     text = "\n".join(_said(m) for m in messages[first:last + 1] if _said(m))
     before = [(_who(m, client), _said(m)) for m in messages[max(0, first - 12):first]]
     return text, before
+
+
+def newest_rook_id(convo: dict) -> int | None:
+    for m in reversed((convo or {}).get("messages") or []):
+        if isinstance(m, dict) and by_rook(m):
+            try:
+                return int(m.get("id"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+# "When I click on that link it says page not found 😭" - the client's answer
+# is the best sign Rook's text went wrong, and it only comes after.
+
+#: A client answer that says something went wrong. Plain words, not a verdict:
+#: Claude still decides, and still says nothing when Rook could be right.
+TROUBLE = re.compile(
+    r"not\s+found|404|(?:does|did|is)\s*n[o']?t\s+(?:work|load|open|show|make\s+sense)|not\s+working|"
+    r"broken|error|wrong|that'?s\s+not\s+(?:what|it|right|mine)|not\s+what\s+i|"
+    r"i\s+(?:already|just)\s+(?:told|said|sent|asked|did)|i\s+told\s+you|again\?|still\s+(?:not|no|nothing|can'?t|have\s*n'?t)|"
+    r"can'?t\s+(?:find|log|sign|get|see|open)|cannot|never\s+(?:got|received)|did\s*n'?t\s+(?:get|receive)|"
+    r"confus|what\s+do\s+you\s+mean|makes?\s+no\s+sense|huh\b|\?\?|frustrat|ridiculous|"
+    r"😭|😡|😤|🙄", re.IGNORECASE)
+
+#: Rook gets this long to fix it himself before Ryte looks.
+PUSHBACK_WAIT = timedelta(minutes=5)
+
+
+def _new(m: dict, seen: int | None, cutoff: datetime | None) -> bool:
+    if seen is not None:
+        try:
+            return int(m.get("id")) > int(seen)
+        except (TypeError, ValueError):
+            pass
+    at = _utc(m.get("at"))
+    return at is not None and cutoff is not None and at > cutoff
+
+
+def _our_before(messages: list, at: int) -> int | None:
+    """The nearest text from our side before message `at`."""
+    for back in range(at - 1, -1, -1):
+        if messages[back].get("from_me"):
+            return back
+    return None
+
+
+def pushback(convo: dict, *, seen: int | None, since: str) -> int | None:
+    """A new client message that sounds like Rook's text right before it went
+    wrong - its id, or None. Only when that last text from our side was
+    Rook's: a complaint about Faith's or an automatic text isn't Rook's."""
+    messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
+    cutoff = _utc(since)
+    for at in range(len(messages) - 1, -1, -1):
+        m = messages[at]
+        if m.get("from_me") or not _new(m, seen, cutoff) or not TROUBLE.search(str(m.get("body") or "")):
+            continue
+        ours = _our_before(messages, at)
+        if ours is not None and by_rook(messages[ours]):
+            try:
+                return int(m.get("id"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def pushback_story(convo: dict, client_id) -> dict | None:
+    """Rook's text, what came before it, and the client's answer and all since."""
+    messages = [m for m in (convo or {}).get("messages") or [] if isinstance(m, dict)]
+    client = ((convo or {}).get("convo") or {}).get("name") or ""
+    at = next((i for i, m in enumerate(messages) if str(m.get("id")) == str(client_id)), None)
+    if at is None:
+        return None
+    last = _our_before(messages, at)
+    if last is None or not by_rook(messages[last]):
+        return None
+    first = last
+    while first > 0 and by_rook(messages[first - 1]):
+        first -= 1
+    return {"text": "\n".join(_said(m) for m in messages[first:last + 1] if _said(m)),
+            "before": [(_who(m, client), _said(m)) for m in messages[max(0, first - 12):first]],
+            "after": [(_who(m, client), _said(m)) for m in messages[last + 1:last + 13]],
+            "rook_id": messages[last].get("id")}
+
+
+def asked_after(post_text: str, before: list[tuple[str, str]], after: list[tuple[str, str]]) -> str:
+    lines = [f"{who}: {said}" for who, said in after if str(said or "").strip()]
+    return (asked(post_text, before) + "\n\nWHAT CAME AFTER (the client's answer, and everything since):\n"
+            + ("\n".join(lines) if lines else "(nothing)"))
+
+
+def already_asked(held: dict, rook_id) -> bool:
+    return bool(rook_id) and any(one.get("rook_post") == str(rook_id) for one in held.get("posted") or [])
 
 
 def newest_id(convo: dict) -> int | None:
