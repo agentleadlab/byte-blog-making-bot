@@ -215,16 +215,109 @@ def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, 
     held["posted"].append({"at": now.isoformat(timespec="seconds"), "kind": kind, "place": place,
                            "rook_post": rook_post, "correction": correction_id,
                            "client": verdict.get("client", ""), "what": verdict.get("what_happened", ""),
-                           "better": verdict.get("better", ""), "rook_said": ""})
+                           "better": verdict.get("better", ""), "rook_said": "",
+                           "turns": [{"who": "Ryte", "said": verdict.get("why_wrong", "")}], "ids": []})
 
 
-def rook_answered(held: dict, correction_id: str, said: str) -> bool:
-    """Rook's reply to a correction, kept beside it. True when it matched one."""
+#: Ryte's replies in one conversation with Rook. The cap is what makes two
+#: bots talking safe: whatever Rook does, Ryte stops here.
+MOST_RYTE_TURNS = 3
+#: Questions Rook tags Ryte with in #rook-qc, answered per hour.
+MOST_QUESTIONS_PER_HOUR = 20
+
+
+def talk_of(held: dict, message_id: str) -> dict | None:
+    """The conversation a message in #rook-qc belongs to - the correction, or
+    any of Ryte's replies in it."""
+    wanted = str(message_id or "")
     for one in reversed(held["posted"]):
-        if one.get("correction") == correction_id:
-            one["rook_said"] = (one.get("rook_said", "") + "\n" + str(said or "")).strip()[:1500]
-            return True
-    return False
+        if wanted and (one.get("correction") == wanted or wanted in (one.get("ids") or [])):
+            return one
+    return None
+
+
+def rook_answered(held: dict, message_id: str, said: str) -> dict | None:
+    """Rook's reply in a conversation, kept. The conversation, or None."""
+    one = talk_of(held, message_id)
+    if one is None:
+        return None
+    one["rook_said"] = (one.get("rook_said", "") + "\n" + str(said or "")).strip()[:1500]
+    one.setdefault("turns", []).append({"who": "Rook", "said": str(said or "")[:1500]})
+    return one
+
+
+def ryte_said(one: dict, message_id: str, said: str, *, settled: bool, lesson: str = "") -> None:
+    one.setdefault("ids", []).append(str(message_id or ""))
+    one.setdefault("turns", []).append({"who": "Ryte", "said": str(said or "")[:1500]})
+    one["ryte_turns"] = one.get("ryte_turns", 0) + 1
+    if settled:
+        one["settled"] = True
+    if lesson:
+        one["lesson"] = lesson
+
+
+def may_reply(one: dict) -> bool:
+    return not one.get("settled") and one.get("ryte_turns", 0) < MOST_RYTE_TURNS
+
+
+def room_for_question(held: dict, now: datetime) -> bool:
+    hour = now - timedelta(hours=1)
+    return sum(1 for at in held.setdefault("questions", []) if (_at(at) or now) >= hour) < MOST_QUESTIONS_PER_HOUR
+
+
+def asked_a_question(held: dict, now: datetime) -> None:
+    held.setdefault("questions", []).append(now.isoformat(timespec="seconds"))
+    held["questions"] = held["questions"][-200:]
+
+
+TALK = RULES + """
+You are now talking with Rook in #rook-qc, about the mistake below. Read what Rook said back.
+- If Rook's reason is good (it had information you didn't, or it was right), say so plainly and settle it.
+- If it isn't, explain once, kindly and specifically, what the rule is and what to do next time. Don't repeat
+  yourself, don't lecture.
+- Settle it as soon as you agree on what to do next time, and write that as one short lesson Rook can keep.
+- Never state facts about a client that aren't in the conversation. Short replies, like a teammate.
+"""
+
+REPLY_TOOL = {
+    "name": "reply_to_rook",
+    "description": "What Ryte says back to Rook.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "reply": {"type": "string", "description": "Your message to Rook, 1-4 short sentences."},
+            "settled": {"type": "boolean", "description": "True when you agree on what to do next time."},
+            "lesson": {"type": "string", "description": "When settled: one sentence Rook should keep. Else empty."},
+        },
+        "required": ["reply", "settled"],
+    },
+}
+
+ADVISE = RULES + """
+Rook is asking you something in #rook-qc. Answer as a teammate who knows how Agent Lead Lab's CSR work
+should be done: what to do, what to check first, what never to promise. If the answer depends on a policy
+nobody has set, or on a client fact you weren't given, say that plainly and tell Rook to hand it to a person.
+Never make up a client fact, a price or a policy. Short.
+"""
+
+ADVICE_TOOL = {
+    "name": "answer_rook",
+    "description": "Ryte's answer to Rook's question.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"reply": {"type": "string", "description": "Your answer, 1-5 short sentences."}},
+        "required": ["reply"],
+    },
+}
+
+
+def talk_prompt(one: dict) -> str:
+    lines = [f"THE MISTAKE: {one.get('what', '')}", f"WHAT SHOULD HAVE HAPPENED: {one.get('better', '')}",
+             f"CLIENT: {one.get('client') or 'unknown'}", "", "THE CONVERSATION SO FAR:"]
+    lines += [f"{turn['who']}: {turn['said']}" for turn in one.get("turns") or []]
+    if one.get("ryte_turns", 0) >= MOST_RYTE_TURNS - 1:
+        lines.append("\n(This is your last reply in this conversation: settle it, or leave it for the team.)")
+    return "\n".join(lines)
 
 
 def summary(held: dict, *, most: int = 8) -> str:
@@ -242,5 +335,6 @@ def summary(held: dict, *, most: int = 8) -> str:
                                   sorted(by_kind.items(), key=lambda kv: -kv[1])) if by_kind else "")]
     for one in found[-most:][::-1]:
         lines.append(f"• {one.get('client') or 'a client'}: {one.get('what', '')[:140]}"
-                     + (f"\n  ↳ Rook: {one['rook_said'][:200]}" if one.get("rook_said") else "\n  ↳ Rook hasn't answered"))
+                     + (f"\n  ↳ Rook: {one['rook_said'][:200]}" if one.get("rook_said") else "\n  ↳ Rook hasn't answered")
+                     + (f"\n  ✅ Lesson: {one['lesson'][:200]}" if one.get("lesson") else ""))
     return "\n".join(lines)[:1990]

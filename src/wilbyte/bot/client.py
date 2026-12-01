@@ -1086,6 +1086,53 @@ def _rook_checks_channel(guild):
     return None
 
 
+async def _rook_talks(bot, message, held: dict, said: str, now) -> None:
+    """Rook in #rook-qc: answering one of Ryte's corrections, or asking Ryte
+    something. Ryte talks back - capped, so it always ends."""
+    from .. import rytevoice, rookwatch
+
+    ref = getattr(message, "reference", None)
+    answered = str(getattr(ref, "message_id", "") or "")
+    one = rookwatch.rook_answered(held, answered, said) if answered else None
+    if one is not None:
+        await asyncio.to_thread(rookwatch.save, held)
+        if rookwatch.switched_off() or not rookwatch.may_reply(one):
+            return
+        got = await asyncio.to_thread(rytevoice._ask_claude, bot.config, rookwatch.TALK,
+                                      rookwatch.talk_prompt(one), rookwatch.REPLY_TOOL)
+        reply = str((got or {}).get("reply") or "").strip()
+        if not reply:
+            return
+        settled = bool((got or {}).get("settled"))
+        lesson = str((got or {}).get("lesson") or "").strip() if settled else ""
+        last = one.get("ryte_turns", 0) + 1 >= rookwatch.MOST_RYTE_TURNS
+        text = reply + (f"\n✅ **Lesson:** {lesson}" if lesson else "") + (
+            "\n-# That's my last word on this one - the team can pick it up from here." if last and not settled else "")
+        sent = await message.reply(text[:1990], mention_author=True,
+                                   allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+        held = await asyncio.to_thread(rookwatch.load)
+        one = rookwatch.talk_of(held, answered)
+        if one is not None:
+            rookwatch.ryte_said(one, str(getattr(sent, "id", "")), reply, settled=settled or last, lesson=lesson)
+            await asyncio.to_thread(rookwatch.save, held)
+        return
+    # Rook asking Ryte something: tagged, not a reply to a conversation.
+    me = getattr(bot, "user", None)
+    if me is None or not re.search(rf"<@!?{me.id}>", said) or rookwatch.switched_off():
+        return
+    if not rookwatch.room_for_question(held, now):
+        return
+    rookwatch.asked_a_question(held, now)
+    await asyncio.to_thread(rookwatch.save, held)
+    question = re.sub(rf"<@!?{me.id}>", "", said).strip()
+    got = await asyncio.to_thread(rytevoice._ask_claude, bot.config, rookwatch.ADVISE,
+                                  f"ROOK ASKS:\n{question}", rookwatch.ADVICE_TOOL)
+    reply = str((got or {}).get("reply") or "").strip()
+    if reply:
+        await message.reply(reply[:1990], mention_author=True,
+                            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+
 async def rook_post(bot, message) -> None:
     """One post by Rook: his answer to a correction, kept - or his work,
     checked, and a real mistake asked about. Nothing else, ever."""
@@ -1097,10 +1144,7 @@ async def rook_post(bot, message) -> None:
         channel = getattr(message, "channel", None)
         said = (getattr(message, "content", "") or "").strip()
         if rookwatch.is_checks_channel(channel):
-            ref = getattr(message, "reference", None)
-            answered = str(getattr(ref, "message_id", "") or "")
-            if answered and rookwatch.rook_answered(held, answered, said):
-                await asyncio.to_thread(rookwatch.save, held)
+            await _rook_talks(bot, message, held, said, now)
             return
         if rookwatch.switched_off() or not rookwatch.worth_judging(said):
             return

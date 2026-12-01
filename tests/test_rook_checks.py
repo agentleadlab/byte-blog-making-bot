@@ -48,9 +48,28 @@ def _setup(monkeypatch, verdict):
     return bot, guild, work, checks
 
 
+class Post(SimpleNamespace):
+    """A message; replying to it lands in its channel, like Discord."""
+    async def reply(self, text, **kw):
+        return await self.channel.send(text, **kw)
+
+
 def _post(guild, channel, text, *, author=ROOK, ref=None, id=1):
-    return SimpleNamespace(author=author, guild=guild, channel=channel, content=text, id=id,
-                           jump_url="https://discord.com/channels/4/60/1", reference=ref, attachments=[])
+    return Post(author=author, guild=guild, channel=channel, content=text, id=id,
+                jump_url="https://discord.com/channels/4/60/1", reference=ref, attachments=[])
+
+
+def _talking(monkeypatch, replies):
+    """Judging gets the verdict; talking gets the next reply in line."""
+    replies = list(replies)
+
+    def ask(config, system, user, tool):
+        if tool is rookwatch.TOOL:
+            return VERDICT
+        if tool is rookwatch.ADVICE_TOOL:
+            return {"reply": "Check the hub's orders first, then send the profile link."}
+        return replies.pop(0)
+    monkeypatch.setattr(rytevoice, "_ask_claude", ask)
 
 
 VERDICT = {"mistake": True, "kind": "asked_what_hub_knows", "client": "Joseph Grezmak",
@@ -72,14 +91,73 @@ def test_a_mistake_is_asked_about_once(monkeypatch):
     asyncio.run(client.rook_post(bot, _post(guild, work, "what email did you use for the trucker order joseph?", id=2)))
     assert len(checks.sent) == 1
 
-    # Rook answers the correction: kept, and Ryte says nothing back.
-    answer = _post(guild, checks, "I didn't check the orders before asking.",
-                   ref=SimpleNamespace(message_id=9001), id=3)
-    asyncio.run(client.rook_post(bot, answer))
-    assert len(checks.sent) == 1
     held = rookwatch.load()
-    assert held["posted"][0]["rook_said"] == "I didn't check the orders before asking."
-    assert "I didn't check" in rookwatch.summary(held)
+    assert held["posted"][0]["rook_said"] == ""
+
+
+def test_ryte_and_rook_talk_it_through(monkeypatch):
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    _talking(monkeypatch, [
+        {"reply": "The header already said 2 active orders. Why ask him?", "settled": False, "lesson": ""},
+        {"reply": "Agreed.", "settled": True, "lesson": "Read the hub header before asking a client anything."},
+    ])
+    # Rook answers the correction: Ryte answers back, in #rook-qc.
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "I thought the second order might be under another email.",
+                                            ref=SimpleNamespace(message_id=9001), id=3)))
+    assert len(checks.sent) == 2 and "Why ask him?" in checks.sent[1]
+    # Rook answers Ryte's reply: settled, with a lesson.
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "Fair. I'll check the orders first next time.",
+                                            ref=SimpleNamespace(message_id=9002), id=4)))
+    assert len(checks.sent) == 3 and "✅ **Lesson:** Read the hub header" in checks.sent[2]
+    # Settled: Rook saying more gets nothing back.
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "thanks!", ref=SimpleNamespace(message_id=9003), id=5)))
+    assert len(checks.sent) == 3
+    held = rookwatch.load()
+    one = held["posted"][0]
+    assert one["settled"] and one["ryte_turns"] == 2
+    assert [t["who"] for t in one["turns"]] == ["Ryte", "Rook", "Ryte", "Rook", "Ryte", "Rook"]
+    assert "Lesson: Read the hub header" in rookwatch.summary(held)
+    assert work.sent == []
+
+
+def test_the_talk_always_ends(monkeypatch):
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    _talking(monkeypatch, [{"reply": f"Not quite, try again ({n}).", "settled": False, "lesson": ""} for n in range(10)])
+    last = 9001
+    for n in range(8):
+        asyncio.run(client.rook_post(bot, _post(guild, checks, f"but I still think I was right ({n})",
+                                                ref=SimpleNamespace(message_id=last), id=100 + n)))
+        last = 9000 + len(checks.sent)
+    assert len(checks.sent) == 1 + rookwatch.MOST_RYTE_TURNS
+    assert "last word" in checks.sent[-1]
+
+
+def test_only_in_rook_qc(monkeypatch):
+    """Rook replying or tagging Ryte anywhere but #rook-qc gets nothing back there."""
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    bot.user = SimpleNamespace(id=42)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    _talking(monkeypatch, [{"reply": "should never be sent", "settled": False, "lesson": ""}])
+    monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: None)   # nothing new to correct either
+    asyncio.run(client.rook_post(bot, _post(guild, work, "<@42> replying to you from my own channel, what now?",
+                                            ref=SimpleNamespace(message_id=9001), id=7)))
+    assert work.sent == [] and len(checks.sent) == 1
+
+
+def test_rook_can_ask_ryte(monkeypatch):
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    bot.user = SimpleNamespace(id=42)
+    _talking(monkeypatch, [])
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> a client says leads stopped, what do I check first?", id=8)))
+    assert checks.sent == ["Check the hub's orders first, then send the profile link."]
+    # Not tagged: nothing.
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "just thinking out loud about the leads here", id=9)))
+    assert len(checks.sent) == 1
+    rookwatch.switch(True)
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> another question about leads please", id=10)))
+    assert len(checks.sent) == 1
 
 
 def test_not_sure_or_not_a_mistake_says_nothing(monkeypatch):
