@@ -189,3 +189,43 @@ def test_hourly_cap():
     for at in range(rookwatch.MOST_POSTED_PER_HOUR):
         rookwatch.posted(held, now, kind="wrong_fact", place=str(at), rook_post="x", correction_id=str(at), verdict={})
     assert not rookwatch.room_to_post(held, now, kind="tone", place="new")
+
+
+def test_rook_test_command():
+    from wilbyte.bot.mentions import parse as parse_mention
+    for said in ("rook test", "rook checks test", "rook qc test"):
+        request = parse_mention(said)
+        assert request.action == "rookchecks" and request.brief == "test", said
+    assert parse_mention("rook checks").brief == "" and parse_mention("rook checks off").brief == "off"
+
+
+def test_practice_run_is_a_real_conversation(monkeypatch):
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    guild.members = [PERSON, ROOK]
+    bot.config = SimpleNamespace(secrets=SimpleNamespace(discord_talk_guild_id="4"))
+    here = Channel(70, "ryte-chat")
+    asyncio.run(client._rook_practice(bot, here, _post(guild, here, "rook test", author=PERSON)))
+    assert checks.sent[0].startswith("🧪 <@777>") and "Practice run" in checks.sent[0]
+    assert "Practice correction posted" in here.sent[0]
+    _talking(monkeypatch, [{"reply": "Right, and next time?", "settled": False, "lesson": ""}])
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> I didn't look at the header first.",
+                                            ref=SimpleNamespace(message_id=9001), id=11)))
+    assert checks.sent[-1] == "Right, and next time?"
+
+
+def test_no_ping_pong_on_answers(monkeypatch):
+    """Rook tags Ryte in every reply - a reply to Ryte's plain answer gets nothing."""
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    bot.user = SimpleNamespace(id=42)
+    _talking(monkeypatch, [])
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> a client says leads stopped, what do I check first?", id=8)))
+    assert len(checks.sent) == 1
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> thanks, and what if the hub shows nothing?",
+                                            ref=SimpleNamespace(message_id=9001), id=12)))
+    assert len(checks.sent) == 1
+
+
+def test_finds_rook_from_the_channel():
+    checks = Channel(50, "💬│ʀᴏᴏᴋ-ǫᴄ", [SimpleNamespace(author=PERSON), SimpleNamespace(author=ROOK)])
+    guild = SimpleNamespace(members=[])
+    assert asyncio.run(client._rook_in(guild, checks)) is ROOK

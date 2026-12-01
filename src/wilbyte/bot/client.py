@@ -1116,9 +1116,12 @@ async def _rook_talks(bot, message, held: dict, said: str, now) -> None:
             rookwatch.ryte_said(one, str(getattr(sent, "id", "")), reply, settled=settled or last, lesson=lesson)
             await asyncio.to_thread(rookwatch.save, held)
         return
-    # Rook asking Ryte something: tagged, not a reply to a conversation.
+    # Rook asking Ryte something: tagged, and not a reply. A reply to anything
+    # but a conversation (say, Ryte's answer to an earlier question) gets
+    # nothing - Rook tags Ryte in every reply, and answering those would be
+    # two bots bouncing off each other.
     me = getattr(bot, "user", None)
-    if me is None or not re.search(rf"<@!?{me.id}>", said) or rookwatch.switched_off():
+    if answered or me is None or not re.search(rf"<@!?{me.id}>", said) or rookwatch.switched_off():
         return
     if not rookwatch.room_for_question(held, now):
         return
@@ -1131,6 +1134,53 @@ async def _rook_talks(bot, message, held: dict, said: str, now) -> None:
     if reply:
         await message.reply(reply[:1990], mention_author=True,
                             allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+
+async def _rook_in(guild, checks):
+    """Rook's member in a server - or, without the member list, whoever last
+    posted as Rook in #rook-qc."""
+    from .. import rookwatch
+
+    for member in getattr(guild, "members", None) or []:
+        if rookwatch.is_rook(member):
+            return member
+    try:
+        async for one in checks.history(limit=200):
+            if rookwatch.is_rook(getattr(one, "author", None)):
+                return one.author
+    except Exception:
+        log.warning("Couldn't look for Rook in #rook-qc", exc_info=True)
+    return None
+
+
+async def _rook_practice(bot, responder, message) -> None:
+    """`@RYTE rook test`: a practice correction in #rook-qc, kept as a real
+    conversation so Ryte talks back when Rook replies."""
+    from .. import rookwatch
+
+    guild = getattr(message, "guild", None)
+    if not _talk_guild(guild, bot.config):
+        guild = next((g for g in getattr(bot, "guilds", None) or [] if _talk_guild(g, bot.config)), None)
+    checks = _rook_checks_channel(guild)
+    if checks is None:
+        await responder.send("I can't find #rook-qc in The Goat & The Best, so there's nowhere to run the test.")
+        return
+    if rookwatch.switched_off():
+        await responder.send("Rook checks are off. `@RYTE rook checks on` first, then `@RYTE rook test`.")
+        return
+    rook = await _rook_in(guild, checks)
+    sent = await checks.send(
+        "🧪 " + rookwatch.correction(rookwatch.PRACTICE, rook_id=getattr(rook, "id", None), link=""),
+        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+    now = datetime.now(timezone.utc)
+    held = await asyncio.to_thread(rookwatch.load)
+    rookwatch.posted(held, now, kind="practice", place="practice", rook_post="",
+                     correction_id=str(getattr(sent, "id", "")), verdict=rookwatch.PRACTICE)
+    await asyncio.to_thread(rookwatch.save, held)
+    where = getattr(checks, "mention", "#rook-qc")
+    await responder.send(f"🧪 Practice correction posted in {where}"
+                         + ("" if rook else " - but I couldn't find Rook in the server to tag")
+                         + ". When Rook replies, I'll answer, up to 3 times, ending with a ✅ Lesson.")
 
 
 async def rook_post(bot, message) -> None:
@@ -2045,7 +2095,9 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
             if request.action == "rookchecks":
                 from .. import rookwatch
 
-                if request.brief in ("off", "on"):
+                if request.brief == "test":
+                    await _rook_practice(bot, responder, message)
+                elif request.brief in ("off", "on"):
                     rookwatch.switch(request.brief == "off")
                     await responder.send("🔕 **Rook checks are off.** I won't look at Rook's posts until "
                                          "`@RYTE rook checks on`." if request.brief == "off" else

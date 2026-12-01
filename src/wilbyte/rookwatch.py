@@ -141,6 +141,18 @@ def correction(verdict: dict, *, rook_id: int | None, link: str) -> str:
     return text[:1990]
 
 
+#: `@RYTE rook test`: a practice correction, so the team can watch Ryte and
+#: Rook talk one through. Its lesson is a real rule, so keeping it is fine.
+PRACTICE = {
+    "mistake": True, "kind": "other", "client": "",
+    "what_happened": ("Practice run, not a real client. Say a client texts \"my leads stopped\" and Rook answers "
+                      "\"what email did you use to order?\" while the hub header already shows their orders."),
+    "why_wrong": "The hub already had the answer, so asking makes the client do our work and slows the fix.",
+    "better": "Read the hub header first, then answer with what it shows, and only ask what the hub can't tell you.",
+    "confidence": 1.0,
+}
+
+
 def switched_off() -> bool:
     """`@RYTE rook checks off`, kept until `@RYTE rook checks on`."""
     from . import prefs
