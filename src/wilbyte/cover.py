@@ -153,7 +153,52 @@ def _chromium_executable() -> str | None:
     return None
 
 
+#: Waits before trying Chromium again after the Mac said "busy" -
+#: "[Errno 35] Resource temporarily unavailable" took a post down on its
+#: first try, when the same render a moment later would have worked.
+BUSY_PAUSES = (3.0, 10.0, 30.0)
+
+
+def transient(exc: BaseException) -> bool:
+    """The Mac out of room for a moment (EAGAIN: errno 35 on macOS, 11 on
+    Linux), not something wrong with the page or the install."""
+    import errno
+
+    seen, said = exc, ""
+    while seen is not None:
+        if isinstance(seen, OSError) and seen.errno in (errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)):
+            return True
+        said += f" {seen}"
+        seen = seen.__cause__ or seen.__context__
+    return "resource temporarily unavailable" in said.casefold() or "errno 35" in said.casefold()
+
+
+def retrying(work, *args, pauses=BUSY_PAUSES, sleep=None):
+    """`work(*args)`, tried again after a pause when Chromium couldn't start
+    because the Mac was busy. Anything else is raised the first time."""
+    import time
+
+    sleep = sleep or time.sleep
+    for pause in (*pauses, None):
+        try:
+            return work(*args)
+        except Exception as exc:
+            if pause is None or not transient(exc):
+                raise
+            sleep(pause)
+
+
 def _screenshot(html_path: Path, png_path: Path, width: int, height: int) -> None:
+    try:
+        retrying(_screenshot_once, html_path, png_path, width, height)
+    except CoverError:
+        raise
+    except Exception as exc:
+        raise CoverError(f"Chromium failed to render the cover image, four tries over about 45 seconds "
+                         f"- the Mac is out of room to start it. Restarting Ryte usually clears it. ({exc})") from exc
+
+
+def _screenshot_once(html_path: Path, png_path: Path, width: int, height: int) -> None:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # pragma: no cover - environment problem, not logic
@@ -179,4 +224,6 @@ def _screenshot(html_path: Path, png_path: Path, width: int, height: int) -> Non
     except CoverError:
         raise
     except Exception as exc:
+        if transient(exc):
+            raise  # tried again by `retrying`, said once it's given up
         raise CoverError(f"Chromium failed to render the cover image: {exc}") from exc

@@ -7441,6 +7441,13 @@ PICTURE_WIDTH = 900
 
 
 def _photograph(html_path: Path, png_path: Path) -> None:
+    """Tried again when the Mac was too busy to start Chromium."""
+    from .. import cover
+
+    return cover.retrying(_photograph_once, html_path, png_path)
+
+
+def _photograph_once(html_path: Path, png_path: Path) -> None:
     """One page, full height, as a PNG."""
     from playwright.sync_api import sync_playwright
 
@@ -7699,6 +7706,13 @@ def _no_paid_invoice(data: dict, who: str) -> str:
 
 
 def _print_pdf(html: str) -> bytes:
+    """Tried again when the Mac was too busy to start Chromium."""
+    from .. import cover
+
+    return cover.retrying(_print_pdf_once, html)
+
+
+def _print_pdf_once(html: str) -> bytes:
     """A page of HTML as a PDF, through the same Chromium the covers use."""
     from playwright.sync_api import sync_playwright
 
