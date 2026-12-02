@@ -270,3 +270,12 @@ def test_the_teams_rules_for_rook_are_checked():
     held = {"posted": [{"at": datetime.now(timezone.utc).isoformat(), "kind": "broken_link", "what": "x"},
                        {"at": datetime.now(timezone.utc).isoformat(), "kind": "broken_link", "what": "y"}]}
     assert "wrong or broken link 2" in rookwatch.summary(held)
+
+
+def test_rook_is_not_swayed_by_what_ryte_cannot_see():
+    """"i dont want rook being swayed by ryte if ryte is wrong and rook is right" - Justin Bailey's
+    Fearless Shepherds page is a claude.ai page on purpose (rook/partner_hub.py, Tre 2 Dec)."""
+    assert "never call a link wrong, dead or \"not ours\" because of its address" in rookwatch.RULES
+    assert "claude.ai/artifact" in rookwatch.RULES and "Tre's rule" in rookwatch.RULES
+    assert "Rook agreeing is not proof you were right" in rookwatch.TALK
+    assert "never one that would break a team rule" in rookwatch.TALK
