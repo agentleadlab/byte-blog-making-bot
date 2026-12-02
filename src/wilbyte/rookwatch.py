@@ -472,7 +472,10 @@ TROUBLE = re.compile(
     r"i\s+(?:already|just)\s+(?:told|said|sent|asked|did)|i\s+told\s+you|again\?|still\s+(?:not|no|nothing|can'?t|have\s*n'?t)|"
     r"can'?t\s+(?:find|log|sign|get|see|open)|cannot|never\s+(?:got|received)|did\s*n'?t\s+(?:get|receive)|"
     r"confus|what\s+do\s+you\s+mean|makes?\s+no\s+sense|huh\b|\?\?|frustrat|ridiculous|"
-    r"😭|😡|😤|🙄", re.IGNORECASE)
+    r"😭|😡|😤|🙄|"
+    # "I would like to speak with Faith" (Justin Bailey, 2 Dec) - asking for a person right after Rook's text.
+    r"(?:speak|talk)\s+(?:to|with)\s+(?:faith|tre|franklin|a\s+(?:real\s+)?(?:person|human)|someone|somebody|a\s+manager)|"
+    r"real\s+person|\bhuman\b", re.IGNORECASE)
 
 #: Rook gets this long to fix it himself before Ryte looks.
 PUSHBACK_WAIT = timedelta(minutes=5)

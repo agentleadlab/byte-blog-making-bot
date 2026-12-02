@@ -277,3 +277,21 @@ def test_a_pass_quotes_the_texts(monkeypatch):
 
 def test_never_describes_a_picture():
     assert "never what's in them" in rookwatch.RULES
+
+
+def test_asking_for_a_person_after_rooks_text_is_noticed():
+    """Justin Bailey, 2 Dec: a billing question, Rook's price page, then "I would like to speak with Faith"."""
+    justin = {"convo": {"key": "+18125550000", "name": "Justin Bailey"}, "messages": [
+        {"id": 1, "at": "2026-12-02T19:47:00+00:00", "from_me": False, "by": "",
+         "body": "Faith when I ordered leads last Friday I ordered the same amount as I did the week before but "
+                 "they were $56.25 more. Is there a reason why they were more?"},
+        {"id": 2, "at": "2026-12-02T19:48:00+00:00", "from_me": True, "by": "Rook",
+         "body": "Rook (AI Agent): hey justin, since you're with Fearless Shepherds, here's your partnership hub "
+                 "with your prices and how to order: https://claude.ai/artifact/7YHLY2YeJWW9mSiSP16MKx"},
+        {"id": 3, "at": "2026-12-02T19:49:00+00:00", "from_me": False, "by": "", "body": "I would like to speak with Faith"},
+    ]}
+    assert rookwatch.pushback(justin, seen=2, since="2026-12-02T19:00:00Z") == 3
+    story = rookwatch.pushback_story(justin, 3)
+    assert "partnership hub" in story["text"] and story["after"][0][1] == "I would like to speak with Faith"
+    for fine in ("thanks faith!", "i'll talk to my wife about it", "ok sounds good"):
+        assert not rookwatch.TROUBLE.search(fine), fine
