@@ -6229,3 +6229,17 @@ def test_a_spark_membership_card_is_found_by_its_id(monkeypatch):
     config = SimpleNamespace(secrets=SimpleNamespace(trello_board_id="b"))
     found = jobs.spark_member_card(config, "b6c4cae3-bbe3-4042-be20-6a4757ce8721", before=post)
     assert found is cards[1], "the Widow FEX card from before - not IUL Volume, not the one made from the post"
+
+
+def test_spark_cards_are_not_made_by_themselves(monkeypatch):
+    """"i want ryte to stop creating cards automatically for spark orders" (2 Dec) - a new pool member's
+    post in #spark no longer makes its card; a person gavels it. Turned back on, it would again."""
+    message = _spark_post(961)
+    message.author = SimpleNamespace(id=55, bot=True, name="Capture Info")
+    monkeypatch.setattr(client, "_in_setup_guild", lambda bot, guild: True)
+    assert client.SPARK_CARDS_AUTO is False
+    assert client._spark_member(message), "still known as a Spark post"
+    assert not client._spark_card_by_itself(None, message)
+    assert not client._spark_card_by_itself(None, message, guild_checked=True)       # catching up, too
+    monkeypatch.setattr(client, "SPARK_CARDS_AUTO", True)
+    assert client._spark_card_by_itself(None, message)

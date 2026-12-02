@@ -593,8 +593,7 @@ class WilByteBot(discord.Client):
                 and _aged_rook_pull(self, message)):
             _also_running(self.loop.create_task(_aged_rook_qc(self, message)))
         # A new Spark pool member: its New Agent card, nobody's gavel needed.
-        if (SPARK_AUTO and getattr(message.author, "bot", False)
-                and _in_setup_guild(self, getattr(message, "guild", None)) and _spark_member(message)):
+        if _spark_card_by_itself(self, message):
             _also_running(self.loop.create_task(_spark_from_post(self, message)))
         # A Spark member changing their states: said on today's Ads card and
         # in #agent-setup, Therese and Nicole tagged - not a new card.
@@ -11819,8 +11818,8 @@ async def _catch_up_gavels(bot, *, now: datetime | None = None, gone: datetime |
                     done.append(str(message.id))
                     continue
                 # A Spark pool member posted while RYTE was down.
-                if (SPARK_AUTO and getattr(message.author, "bot", False) and message.created_at >= SPARK_AUTO_FROM
-                        and _spark_member(message) and str(message.id) not in _ORDER_ACTIVE
+                if (_spark_card_by_itself(bot, message, guild_checked=True)
+                        and message.created_at >= SPARK_AUTO_FROM and str(message.id) not in _ORDER_ACTIVE
                         and str(message.id) not in _AGED_WAITING
                         and not (await asyncio.to_thread(ordercards.load)).get(str(message.id))):
                     _also_running(asyncio.get_running_loop().create_task(_spark_from_post(
@@ -11906,6 +11905,11 @@ def _aged_payment(message) -> bool:
 #: "just like aged leads, everytime there's new capture info, auto-hammer it"
 #: - Capture Info's "New lead pool member on Spark" in #spark.
 SPARK_AUTO = True
+#: The New Agent card made by itself for a new Spark pool member. Off (2 Dec
+#: 2026): "i want ryte to stop creating cards automatically for spark orders" -
+#: a person gavels the #spark post when they want the card. The state changes
+#: (SPARK_AUTO, above) still go on today's Ads card.
+SPARK_CARDS_AUTO = False
 #: Only posts from when it was switched on - not the ones already set up by hand.
 SPARK_AUTO_FROM = datetime(2026, 10, 21, 16, 30, tzinfo=timezone.utc)
 #: A minute for the team to write anything under it first.
@@ -11913,6 +11917,16 @@ SPARK_WAIT_SECONDS = 60
 #: What of the post goes on the card's notes, as Spark wrote it.
 _SPARK_KEPT = ("pool", "order", "cpl range", "price / lead", "expected leads / wk", "starts", "paid through",
                "membership", "routing token")
+
+
+def _spark_card_by_itself(bot, message, *, guild_checked: bool = False) -> bool:
+    """A new Spark pool member's post that makes its own card - only while
+    SPARK_CARDS_AUTO is on."""
+    if not (SPARK_AUTO and SPARK_CARDS_AUTO and getattr(getattr(message, "author", None), "bot", False)):
+        return False
+    if not guild_checked and not _in_setup_guild(bot, getattr(message, "guild", None)):
+        return False
+    return _spark_member(message)
 
 
 def _spark_member(message) -> bool:
