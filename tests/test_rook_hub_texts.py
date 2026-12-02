@@ -239,3 +239,41 @@ def test_the_switch_is_remembered(monkeypatch):
     monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: None)
     asyncio.run(client.rook_hub_pass(_bot(checks), now=NOW))
     assert rookwatch.load()["hub"]["rook_labelled"] is True
+
+
+def test_the_question_quotes_the_texts():
+    """Rook: "I can't see Joseph's thread from here ... Could you paste my text and Joseph's message just
+    before it?" - so the question carries them."""
+    checks = Channel()
+    bot = _bot(checks)
+    words = rookwatch.quotes("you can change your hours right on your page: https://my.agentleadlab.com",
+                             [("Faith (a person on our team, as \"Hub admin\")", "it's active on our end"),
+                              ("Joseph Grezmak (client)", "it still says not active [1 file(s)]")])
+    assert words["client_before"] == "it still says not active [1 file(s)]"
+    said = rookwatch.correction({**VERDICT, **words, "client": "Joseph Grezmak"}, rook_id=777, link="")
+    assert "> **Joseph Grezmak:** it still says not active" in said
+    assert "> **You:** you can change your hours right on your page" in said
+    # And the talk has them too.
+    held = {"posted": []}
+    rookwatch.posted(held, NOW, kind="brush_off", place="x", rook_post="11", correction_id="9001",
+                     verdict={**VERDICT, **words, "client": "Joseph Grezmak"})
+    prompt = rookwatch.talk_prompt(held["posted"][0])
+    assert "ROOK'S TEXT: you can change your hours" in prompt and "THE CLIENT'S TEXT BEFORE: it still says" in prompt
+
+
+def test_a_pass_quotes_the_texts(monkeypatch):
+    checks = Channel()
+    held = rookwatch.load()
+    held.setdefault("hub", {})["since"] = "2026-12-01T19:00:00+00:00"
+    rookwatch.save(held)
+    monkeypatch.setattr(hub, "rook_changed", lambda s, since: {
+        "as_of": "2026-12-01T20:00:00+00:00", "convos": [{"key": "+13365550100"}]})
+    monkeypatch.setattr(hub, "rook_convo", lambda s, key, limit=20: JOSEPH)
+    monkeypatch.setattr(rytevoice, "_ask_claude", lambda *a, **k: VERDICT)
+    asyncio.run(client.rook_hub_pass(_bot(checks), now=NOW))
+    assert "> **Joseph Grezmak:** can you send me the link to login" in checks.sent[0]
+    assert "> **You:** gotcha joseph, what email did you use" in checks.sent[0]
+
+
+def test_never_describes_a_picture():
+    assert "never what's in them" in rookwatch.RULES

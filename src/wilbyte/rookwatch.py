@@ -125,6 +125,9 @@ How a good CSR works, which Rook should follow (the team's rules for Rook):
 - In a group text, tell the client from the teammates.
 - Short, warm, one clear next step. Never argue or blame the client.
 
+Pictures and files: you only see "[1 file(s)]" - never what's in them. Never describe what a screenshot shows
+unless someone's words in the conversation say it; say "a screenshot" and nothing more.
+
 Not mistakes, never ask about them:
 - "Rook (AI Agent): " at the start of a text and "(this is lead lab's ai assistant. you can ask for a real
   person anytime)" - that's Tre's rule, on purpose.
@@ -208,12 +211,31 @@ def worth_asking(verdict: dict | None) -> bool:
                 and float(verdict.get("confidence") or 0) >= SURE_ENOUGH)
 
 
+def _quote(said: str, most: int = 300) -> str:
+    said = " ".join(str(said or "").split())
+    return said if len(said) <= most else said[:most - 1].rstrip() + "…"
+
+
+def quotes(text: str, before: list[tuple[str, str]], after: list[tuple[str, str]] | None = None) -> dict:
+    """The words themselves, for the question: Rook can't see the thread from
+    #rook-qc ("Could you paste my text and Joseph's message just before it?")."""
+    client_before = next((said for who, said in reversed(before or []) if who.endswith("(client)") and said), "")
+    client_after = next((said for who, said in (after or []) if who.endswith("(client)") and said), "")
+    return {"rook_text": _quote(text), "client_before": _quote(client_before), "client_after": _quote(client_after)}
+
+
 def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "post") -> str:
-    """The post in the QC channel: what Ryte saw, how it reads it, what it would
-    have done - and a real question, because Rook may have seen more."""
+    """The post in the QC channel: the words themselves, what Ryte saw, how it
+    reads it, what it would have done - and a real question, because Rook may
+    have seen more."""
     tag = f"<@{rook_id}> " if rook_id else "Rook, "
     who = f" to {verdict['client']}" if verdict.get("client") else ""
-    text = (f"{tag}🤔 **A question about your {what}{who}**\n"
+    name = verdict.get("client") or "The client"
+    words = (
+        (f"> **{name}:** {verdict['client_before']}\n" if verdict.get("client_before") else "")
+        + (f"> **You:** {verdict['rook_text']}\n" if verdict.get("rook_text") else "")
+        + (f"> **Then {name}:** {verdict['client_after']}\n" if verdict.get("client_after") else ""))
+    text = (f"{tag}🤔 **A question about your {what}{who}**\n" + words +
             f"• What I saw: {verdict.get('what_happened', '').strip()}\n"
             f"• How I read it: {verdict.get('why_wrong', '').strip()}\n"
             f"• What I'd have done: {verdict.get('better', '').strip()}\n"
@@ -310,6 +332,8 @@ def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, 
                            "rook_post": rook_post, "correction": correction_id,
                            "client": verdict.get("client", ""), "what": verdict.get("what_happened", ""),
                            "better": verdict.get("better", ""), "rook_said": "",
+                           "rook_text": verdict.get("rook_text", ""), "client_before": verdict.get("client_before", ""),
+                           "client_after": verdict.get("client_after", ""),
                            "turns": [{"who": "Ryte", "said": verdict.get("why_wrong", "")}], "ids": []})
 
 
@@ -653,7 +677,12 @@ def rules(held: dict) -> str:
 
 def talk_prompt(one: dict) -> str:
     lines = [f"THE MISTAKE: {one.get('what', '')}", f"WHAT SHOULD HAVE HAPPENED: {one.get('better', '')}",
-             f"CLIENT: {one.get('client') or 'unknown'}", "", "THE CONVERSATION SO FAR:"]
+             f"CLIENT: {one.get('client') or 'unknown'}"]
+    for label, field in (("THE CLIENT'S TEXT BEFORE", "client_before"), ("ROOK'S TEXT", "rook_text"),
+                         ("THE CLIENT'S ANSWER AFTER", "client_after")):
+        if one.get(field):
+            lines.append(f"{label}: {one[field]}")
+    lines += ["", "THE CONVERSATION SO FAR:"]
     lines += [f"{turn['who']}: {turn['said']}" for turn in one.get("turns") or []]
     if one.get("ryte_turns", 0) >= MOST_RYTE_TURNS - 1:
         lines.append("\n(This is your last reply in this conversation: settle it, or leave it for the team.)")

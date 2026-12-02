@@ -1210,7 +1210,7 @@ async def rook_hub_loop(bot) -> None:
 
 
 async def _rook_hub_ask(bot, guild, checks, key: str, convo: dict, now, *, rook_id, text: str, asked: str,
-                        lead: str) -> None:
+                        lead: str, words: dict | None = None) -> None:
     """One of Rook's texts, judged - and asked about in #rook-qc only when
     it's surely wrong and Rook couldn't have had a reason Ryte can't see."""
     from .. import hub, rytevoice, rookwatch
@@ -1226,7 +1226,8 @@ async def _rook_hub_ask(bot, guild, checks, key: str, convo: dict, now, *, rook_
                                       f"{lead}\n{asked}", rookwatch.TOOL)
     if not rookwatch.worth_asking(verdict):
         return
-    verdict = {**verdict, "client": verdict.get("client") or (convo.get("convo") or {}).get("name") or ""}
+    verdict = {**verdict, **(words or {}),
+               "client": verdict.get("client") or (convo.get("convo") or {}).get("name") or ""}
     kind = str(verdict.get("kind") or "other")
     held = await asyncio.to_thread(rookwatch.load)
     if not rookwatch.room_to_post(held, now, kind=kind, place=key):
@@ -1297,7 +1298,8 @@ async def rook_hub_pass(bot, now=None) -> None:
             text, before = found
             await _rook_hub_ask(bot, guild, checks, key, convo, now, rook_id=rookwatch.newest_rook_id(convo),
                                 text=text, asked=rookwatch.asked(text, before),
-                                lead="ROOK TEXTING A CLIENT, from the hub's Rook page.")
+                                lead="ROOK TEXTING A CLIENT, from the hub's Rook page.",
+                                words=rookwatch.quotes(text, before))
     for key, waiting in list(pending.items()):
         if (rookwatch._utc(waiting.get("at")) or now) > now - rookwatch.PUSHBACK_WAIT:
             continue
@@ -1312,7 +1314,8 @@ async def rook_hub_pass(bot, now=None) -> None:
             continue
         await _rook_hub_ask(bot, guild, checks, key, convo, now, rook_id=story["rook_id"], text=story["text"],
                             asked=rookwatch.asked_after(story["text"], story["before"], story["after"]),
-                            lead="ROOK TEXTING A CLIENT, and the client's answer suggests it may have gone wrong.")
+                            lead="ROOK TEXTING A CLIENT, and the client's answer suggests it may have gone wrong.",
+                            words=rookwatch.quotes(story["text"], story["before"], story["after"]))
     held = await asyncio.to_thread(rookwatch.load)
     state = held.setdefault("hub", {})
     state["since"] = got.get("as_of") or since
