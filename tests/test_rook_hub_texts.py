@@ -309,3 +309,39 @@ def test_the_question_says_who_sent_the_text_before():
     # Rook's own earlier text isn't quoted as someone else's.
     assert rookwatch.quotes("x", [("Rook", "hi"), ("Ivan Garcia (client)", "?")])["team_before"] == ""
     assert "Tre's fixed hand-off text" in rookwatch.RULES
+
+
+def test_the_question_quotes_the_last_few_texts():
+    """Gabriel Alnajjar (3 Dec): "Gabriel said three times he already paid" with one of his texts quoted,
+    and Rook: "I can't see Gabriel's thread from here". The last few texts before Rook's are all quoted."""
+    before = [("Gabriel Alnajjar (client)", "I paid with zelle"),
+              ("Gabriel Alnajjar (client)", "[1 file(s)]"),
+              ("Gabriel Alnajjar (client)", "how long till it comes in"),
+              ("Tre (a person on our team or an automatic text - not Rook)", "Hi Gabriel yes can place order on profile"),
+              ("Gabriel Alnajjar (client)", "Is that right ?")]
+    words = rookwatch.quotes("Rook (AI Agent): On your pay page pick Zelle and send the exact amount", before,
+                             [("Gabriel Alnajjar (client)", "Yea I did it")])
+    said = rookwatch.correction({**VERDICT, **words, "client": "Gabriel Alnajjar"}, rook_id=777, link="x")
+    order = ["> **Gabriel Alnajjar:** I paid with zelle", "how long till it comes in", "> *Tre:* Hi Gabriel",
+             "> **Gabriel Alnajjar:** Is that right ?", "> **You:** Rook (AI Agent): On your pay page",
+             "> **Then Gabriel Alnajjar:** Yea I did it", "What were you thinking here?"]
+    assert [said.index(part) for part in order] == sorted(said.index(part) for part in order)
+    held = {"posted": []}
+    rookwatch.posted(held, NOW, kind="brush_off", place="x", rook_post="1", correction_id="2",
+                     verdict={**VERDICT, **words})
+    assert "Gabriel Alnajjar (client): how long till it comes in" in rookwatch.talk_prompt(held["posted"][0])
+
+
+def test_a_long_question_still_fits_and_keeps_its_question():
+    words = rookwatch.quotes("y" * 400, [("Ann (client)", "x" * 400)] * 6)
+    said = rookwatch.correction({**VERDICT, **words, "what_happened": "w" * 300, "why_wrong": "v" * 300,
+                                 "better": "b" * 300}, rook_id=777, link="https://hub.example/c")
+    assert len(said) <= 1990 and said.endswith("I'll learn it too.") and "> **You:**" in said
+
+
+def test_ryte_isnt_the_policy_authority():
+    """Brendan Young / Crystal Rodgers (3 Dec): Ryte gave policy wording as fact, and suggested a process
+    ("text us and we'll file it") nobody set up."""
+    assert "never present yourself as the authority" in rookwatch.TALK
+    assert "Never invent a process, policy, permission or promise" in \
+        rookwatch.TOOL["input_schema"]["properties"]["better"]["description"]

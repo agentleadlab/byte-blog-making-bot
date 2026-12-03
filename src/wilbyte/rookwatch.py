@@ -169,9 +169,14 @@ TOOL = {
             "mistake": {"type": "boolean", "description": "True only for a real mistake."},
             "kind": {"type": "string", "enum": list(KINDS)},
             "client": {"type": "string", "description": "The client it was about, if you can tell. Else empty."},
-            "what_happened": {"type": "string", "description": "One sentence: what Rook did."},
+            "what_happened": {"type": "string", "description": (
+                "One sentence: what Rook did - only what the last few texts before his, and his own, show. "
+                "Rook is shown just those, so don't lean on older ones.")},
             "why_wrong": {"type": "string", "description": "One sentence: why it's a mistake."},
-            "better": {"type": "string", "description": "One or two sentences: what Rook should have done."},
+            "better": {"type": "string", "description": (
+                "One or two sentences: what Rook should have done - within the team's rules above. Never invent "
+                "a process, policy, permission or promise; when unsure, the better move is answering what's "
+                "certain and handing the rest to the team.")},
             "confidence": {"type": "number", "description": "0 to 1: how sure you are it's a real mistake."},
             "rooks_reason": {"type": "string", "description": (
                 "The best reason Rook could have had, given what he sees that you don't. Fill it in first.")},
@@ -237,8 +242,23 @@ def quotes(text: str, before: list[tuple[str, str]], after: list[tuple[str, str]
     client_after = next((said for who, said in (after or []) if who.endswith("(client)") and said), "")
     ours = next(((who, said) for who, said in reversed(before or []) if not who.endswith("(client)") and said), None)
     team_before = f"{ours[0]}: {_quote(ours[1], 240)}" if ours and ours[0] != "Rook" else ""
+    # The last few texts before Rook's, each as sent: "Gabriel said three times he already paid" with one
+    # line quoted left Rook taking Ryte's word for it (Gabriel Alnajjar, Brendan Young, Crystal Rodgers, 3 Dec).
+    thread = [[who, _quote(said, 220)] for who, said in (before or [])[-QUOTED:] if str(said or "").strip()]
     return {"rook_text": _quote(text), "client_before": _quote(client_before), "client_after": _quote(client_after),
-            "team_before": team_before}
+            "team_before": team_before, "thread": thread}
+
+
+#: Texts quoted before Rook's in a question - what Rook gets to see.
+QUOTED = 6
+
+
+def _quoted_line(who: str, said: str, name: str) -> str:
+    if who.endswith("(client)"):
+        return f"> **{who[:-len(' (client)')] or name}:** {said}"
+    if who == "Rook":
+        return f"> **You, earlier:** {said}"
+    return f"> *{who.split(' (')[0]}:* {said}"
 
 
 def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "post") -> str:
@@ -248,19 +268,25 @@ def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "po
     tag = f"<@{rook_id}> " if rook_id else "Rook, "
     who = f" to {verdict['client']}" if verdict.get("client") else ""
     name = verdict.get("client") or "The client"
-    words = (
-        (f"> *Earlier, from our side - {verdict['team_before']}*\n" if verdict.get("team_before") else "")
-        + (f"> **{name}:** {verdict['client_before']}\n" if verdict.get("client_before") else "")
-        + (f"> **You:** {verdict['rook_text']}\n" if verdict.get("rook_text") else "")
-        + (f"> **Then {name}:** {verdict['client_after']}\n" if verdict.get("client_after") else ""))
-    text = (f"{tag}🤔 **A question about your {what}{who}**\n" + words +
-            f"• What I saw: {verdict.get('what_happened', '').strip()}\n"
+    head = f"{tag}🤔 **A question about your {what}{who}**\n"
+    tail = (f"• What I saw: {verdict.get('what_happened', '').strip()}\n"
             f"• How I read it: {verdict.get('why_wrong', '').strip()}\n"
             f"• What I'd have done: {verdict.get('better', '').strip()}\n"
             + (f"[Your {what}](<{link}>)\n" if link else "")
             + "**What were you thinking here?** You may have seen something I didn't - if so, tell me and "
               "I'll learn it too.")
-    return text[:1990]
+    if verdict.get("thread"):
+        before = [_quoted_line(str(who), str(said), name) for who, said in verdict["thread"]]
+    else:
+        before = ([f"> *Earlier, from our side - {verdict['team_before']}*"] if verdict.get("team_before") else []) + \
+                 ([f"> **{name}:** {verdict['client_before']}"] if verdict.get("client_before") else [])
+    mine = ([f"> **You:** {verdict['rook_text']}"] if verdict.get("rook_text") else []) + \
+           ([f"> **Then {name}:** {verdict['client_after']}"] if verdict.get("client_after") else [])
+    # Within Discord's 2,000: the oldest quoted texts go first, never the question.
+    while before and len(head + "\n".join(before + mine) + "\n" + tail) > 1990:
+        before.pop(0)
+    words = "\n".join(before + mine)
+    return (head + (words + "\n" if words else "") + tail)[:1990]
 
 
 #: `@RYTE rook test`: a practice correction, so the team can watch Ryte and
@@ -352,6 +378,7 @@ def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, 
                            "better": verdict.get("better", ""), "rook_said": "",
                            "rook_text": verdict.get("rook_text", ""), "client_before": verdict.get("client_before", ""),
                            "client_after": verdict.get("client_after", ""), "team_before": verdict.get("team_before", ""),
+                           "thread": verdict.get("thread") or [],
                            "turns": [{"who": "Ryte", "said": verdict.get("why_wrong", "")}], "ids": []})
 
 
@@ -638,6 +665,9 @@ comparing notes, not a teacher marking homework. Read what Rook said back and ta
 - Rook agreeing is not proof you were right. If he says he can't see something, or agrees "if it went as you
   describe", only the parts the quoted texts show are certain. Anything you couldn't see yourself (what a link
   opens, an invoice, what a teammate sent, why a rule exists) never goes into a lesson.
+- If Rook asks you for a policy, a permission or the exact wording to give clients, say what your rules say and
+  that the exact wording or permission is the team's call (Faith) - never present yourself as the authority,
+  and never invent one.
 - If Rook says a team rule made him do it, believe him unless the texts show otherwise - the rule is the
   team's call, not yours. Then the lesson is about when the rule fits, not against the rule.
 - Settle as soon as you agree on what to do next time, and write that as one short shared lesson - only from
@@ -705,6 +735,9 @@ def rules(held: dict) -> str:
 def talk_prompt(one: dict) -> str:
     lines = [f"THE MISTAKE: {one.get('what', '')}", f"WHAT SHOULD HAVE HAPPENED: {one.get('better', '')}",
              f"CLIENT: {one.get('client') or 'unknown'}"]
+    if one.get("thread"):
+        lines.append("THE TEXTS BEFORE ROOK'S (quoted to Rook):")
+        lines += [f"  {who}: {said}" for who, said in one["thread"]]
     for label, field in (("EARLIER, FROM OUR SIDE (NOT ROOK)", "team_before"),
                          ("THE CLIENT'S TEXT BEFORE", "client_before"), ("ROOK'S TEXT", "rook_text"),
                          ("THE CLIENT'S ANSWER AFTER", "client_after")):
