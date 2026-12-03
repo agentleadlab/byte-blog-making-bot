@@ -295,3 +295,17 @@ def test_asking_for_a_person_after_rooks_text_is_noticed():
     assert "partnership hub" in story["text"] and story["after"][0][1] == "I would like to speak with Faith"
     for fine in ("thanks faith!", "i'll talk to my wife about it", "ok sounds good"):
         assert not rookwatch.TROUBLE.search(fine), fine
+
+
+def test_the_question_says_who_sent_the_text_before():
+    """Ivan Garcia, 2 Dec: a text to "cynthia" reached him, he asked what it was, and Rook: "On the
+    'cynthia' text, I can't see who sent it." The question now says."""
+    before = [("Automatic text \"pipeline nudge\"", "hey cynthia, saw you started your lead lab order"),
+              ("Ivan Garcia (client)", "I'm not sure what the purpose of this communication is. Can you, please, explain?")]
+    words = rookwatch.quotes("Rook (AI Agent): got it, we'll get back to you once it's all set", before)
+    assert words["team_before"].startswith('Automatic text "pipeline nudge": hey cynthia')
+    said = rookwatch.correction({**VERDICT, **words, "client": "Ivan Garcia"}, rook_id=777, link="")
+    assert said.index("hey cynthia") < said.index("> **Ivan Garcia:**") < said.index("> **You:**")
+    # Rook's own earlier text isn't quoted as someone else's.
+    assert rookwatch.quotes("x", [("Rook", "hi"), ("Ivan Garcia (client)", "?")])["team_before"] == ""
+    assert "Tre's fixed hand-off text" in rookwatch.RULES

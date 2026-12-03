@@ -137,6 +137,10 @@ it's plainly another client's, or it doesn't answer what was asked.
 Not mistakes, never ask about them:
 - "Rook (AI Agent): " at the start of a text and "(this is lead lab's ai assistant. you can ask for a real
   person anytime)" - that's Tre's rule, on purpose.
+- "got it, we'll get back to you once it's all set" - Tre's fixed hand-off text, sent by code whenever a
+  question is handed to a person (no name, no time on purpose). Don't call its wording Rook's. If it didn't fit
+  what the client asked (they asked "what is this?", not for something to be set up), say the hand-off text
+  didn't fit that question - a point for the team's rule, not a lapse of Rook's.
 - Sending a partnership client their agency's price page when they ask about prices - Tre's rule. (It is still a
   mistake if the client asked something else, like why a bill was higher, and the page was all they got.)
 - Anything you'd need to see outside the conversation to judge (whether a link loads, the client's time zone,
@@ -226,10 +230,15 @@ def _quote(said: str, most: int = 300) -> str:
 
 def quotes(text: str, before: list[tuple[str, str]], after: list[tuple[str, str]] | None = None) -> dict:
     """The words themselves, for the question: Rook can't see the thread from
-    #rook-qc ("Could you paste my text and Joseph's message just before it?")."""
+    #rook-qc ("Could you paste my text and Joseph's message just before it?").
+    And the text from our side the client was answering when it wasn't Rook's
+    - Ivan Garcia's "cynthia" text: "I can't see who sent it"."""
     client_before = next((said for who, said in reversed(before or []) if who.endswith("(client)") and said), "")
     client_after = next((said for who, said in (after or []) if who.endswith("(client)") and said), "")
-    return {"rook_text": _quote(text), "client_before": _quote(client_before), "client_after": _quote(client_after)}
+    ours = next(((who, said) for who, said in reversed(before or []) if not who.endswith("(client)") and said), None)
+    team_before = f"{ours[0]}: {_quote(ours[1], 240)}" if ours and ours[0] != "Rook" else ""
+    return {"rook_text": _quote(text), "client_before": _quote(client_before), "client_after": _quote(client_after),
+            "team_before": team_before}
 
 
 def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "post") -> str:
@@ -240,7 +249,8 @@ def correction(verdict: dict, *, rook_id: int | None, link: str, what: str = "po
     who = f" to {verdict['client']}" if verdict.get("client") else ""
     name = verdict.get("client") or "The client"
     words = (
-        (f"> **{name}:** {verdict['client_before']}\n" if verdict.get("client_before") else "")
+        (f"> *Earlier, from our side - {verdict['team_before']}*\n" if verdict.get("team_before") else "")
+        + (f"> **{name}:** {verdict['client_before']}\n" if verdict.get("client_before") else "")
         + (f"> **You:** {verdict['rook_text']}\n" if verdict.get("rook_text") else "")
         + (f"> **Then {name}:** {verdict['client_after']}\n" if verdict.get("client_after") else ""))
     text = (f"{tag}🤔 **A question about your {what}{who}**\n" + words +
@@ -341,7 +351,7 @@ def posted(held: dict, now: datetime, *, kind: str, place: str, rook_post: str, 
                            "client": verdict.get("client", ""), "what": verdict.get("what_happened", ""),
                            "better": verdict.get("better", ""), "rook_said": "",
                            "rook_text": verdict.get("rook_text", ""), "client_before": verdict.get("client_before", ""),
-                           "client_after": verdict.get("client_after", ""),
+                           "client_after": verdict.get("client_after", ""), "team_before": verdict.get("team_before", ""),
                            "turns": [{"who": "Ryte", "said": verdict.get("why_wrong", "")}], "ids": []})
 
 
@@ -695,7 +705,8 @@ def rules(held: dict) -> str:
 def talk_prompt(one: dict) -> str:
     lines = [f"THE MISTAKE: {one.get('what', '')}", f"WHAT SHOULD HAVE HAPPENED: {one.get('better', '')}",
              f"CLIENT: {one.get('client') or 'unknown'}"]
-    for label, field in (("THE CLIENT'S TEXT BEFORE", "client_before"), ("ROOK'S TEXT", "rook_text"),
+    for label, field in (("EARLIER, FROM OUR SIDE (NOT ROOK)", "team_before"),
+                         ("THE CLIENT'S TEXT BEFORE", "client_before"), ("ROOK'S TEXT", "rook_text"),
                          ("THE CLIENT'S ANSWER AFTER", "client_after")):
         if one.get(field):
             lines.append(f"{label}: {one[field]}")
