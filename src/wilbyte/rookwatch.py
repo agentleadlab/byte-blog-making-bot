@@ -153,6 +153,11 @@ found" after a link means the link was likely wrong). But clients get confused o
 problem may be on our side, not Rook's (a page that's down). Still work out Rook's side first. If Rook already
 caught it and fixed it himself in what came after, only ask when there's a lesson worth keeping.
 
+Faith: a text signed "- lead lab team" is Faith's, and so is "Hub admin". Her answers are the model for Rook:
+the answer first, short and warm, real facts from the hub or the price list. A question Faith answered in one
+line (a code, a price, a start time, "your leads are live") is one Rook could have answered from the hub too -
+sending only the fixed hand-off text to it is a missed answer, not a hand-off.
+
 Who sent what: the client's number is shared by Rook, the team and the hub's automatic texts. Only the lines
 marked "Rook" are Rook's. Faith and other people on the team, and automatic texts (nudges, re-order texts,
 login texts), are not Rook - never blame Rook for them, and never call their texts Rook's mistakes. Rook is
@@ -421,6 +426,8 @@ def by_rook(message: dict, labelled: bool = False) -> bool:
         return False
     # Once the hub labels Rook's own texts "Rook" (lead-lab-ai #4484), a text
     # with no label is a person typing on Rook's phone - not Rook.
+    if FAITH_SIGNS.search(str(message.get("body") or "")):
+        return False                                   # "- lead lab team" is Faith's
     return plain(message.get("by") or "") in (("rook",) if labelled else ("", "rook"))
 
 
@@ -434,10 +441,16 @@ def labels_rook(convo: dict) -> bool:
                for m in (convo or {}).get("messages") or [])
 
 
+#: Faith signs her texts "- lead lab team" ("ryte know how faith works right - lead lab team is from her").
+FAITH_SIGNS = re.compile(r"[-–—]\s*lead\s*lab\s*team\s*[.!]?\s*$", re.IGNORECASE)
+
+
 def sender(message: dict) -> str:
     """Who on our side sent a text that isn't Rook's, in words for Claude."""
     label = str(message.get("by") or "").strip()
     key = plain(label)
+    if FAITH_SIGNS.search(str(message.get("body") or "")) and (not key or key in PEOPLE):
+        return "Faith (a person on our team, signs \"- lead lab team\")"
     if key in PEOPLE:
         return f"{PEOPLE[key]} (a person on our team, as \"{label}\")"
     if key.startswith(AUTOMATIC):
@@ -456,6 +469,8 @@ def _who(message: dict, client: str, labelled: bool = False) -> str:
         # its words (Hayden Graham's pipeline nudge, 4 Dec) - not a person typing.
         if str(message.get("body") or "").lstrip().lower().startswith(AI_PREFIX.lower()):
             return "Rook or an automatic text, label lost"
+        if FAITH_SIGNS.search(str(message.get("body") or "")):
+            return sender(message)
         return "A person on our team, typing on Rook's phone (not Rook)"
     return sender(message)
 

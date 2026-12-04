@@ -357,3 +357,16 @@ def test_an_unlabelled_ai_text_isnt_a_person():
     assert rookwatch._who(typed, "Hayden Graham", labelled=True).startswith("A person on our team")
     line = rookwatch._quoted_line("Rook or an automatic text, label lost", nudge["body"], "Hayden Graham")
     assert line.startswith("> *Rook or an automatic text, label lost:*")
+
+
+def test_lead_lab_team_is_faith():
+    """"ryte know how faith works right - lead lab team is from her" (4 Dec)."""
+    raj = {"from_me": True, "by": "Hub admin", "body": "Hi Raj, your leads are live now\n- lead lab team"}
+    lost = {"from_me": True, "by": "", "body": "Yes you can\n- lead lab team"}
+    assert rookwatch._who(raj, "Raj Gill").startswith("Faith (")
+    assert rookwatch._who(lost, "Michelle Nava", labelled=True).startswith("Faith (")
+    assert not rookwatch.by_rook(lost, labelled=True) and not rookwatch.by_rook(lost)
+    # Not someone else's text that happens to mention the team.
+    assert not rookwatch._who({"from_me": True, "by": "pipeline nudge", "body": "the lead lab team says hi"},
+                              "x").startswith("Faith")
+    assert "signed \"- lead lab team\" is Faith's" in rookwatch.RULES
