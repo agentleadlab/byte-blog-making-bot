@@ -137,6 +137,8 @@ it's plainly another client's, or it doesn't answer what was asked.
 Not mistakes, never ask about them:
 - "Rook (AI Agent): " at the start of a text and "(this is lead lab's ai assistant. you can ask for a real
   person anytime)" - that's Tre's rule, on purpose.
+- A text marked "Rook or an automatic text, label lost": the hub couldn't tell which. Don't blame Rook for it and
+  don't call it a person's.
 - "got it, we'll get back to you once it's all set" - Tre's fixed hand-off text, sent by code whenever a
   question is handed to a person (no name, no time on purpose). Don't call its wording Rook's. If it didn't fit
   what the client asked (they asked "what is this?", not for something to be set up), say the hand-off text
@@ -422,6 +424,10 @@ def by_rook(message: dict, labelled: bool = False) -> bool:
     return plain(message.get("by") or "") in (("rook",) if labelled else ("", "rook"))
 
 
+#: What every text Rook or the hub sends by itself starts with (Tre, 1 Dec) - never a person's.
+AI_PREFIX = "Rook (AI Agent):"
+
+
 def labels_rook(convo: dict) -> bool:
     """The hub is labelling Rook's own texts: one says "Sent by Rook"."""
     return any(isinstance(m, dict) and m.get("from_me") and plain(m.get("by") or "") == "rook"
@@ -445,6 +451,11 @@ def _who(message: dict, client: str, labelled: bool = False) -> str:
     if by_rook(message, labelled):
         return "Rook"
     if labelled and not str(message.get("by") or "").strip():
+        # A person's words never get "Rook (AI Agent): " (lead-lab-ai rook/ai_notice.py). An unlabelled text
+        # that starts with it is Rook's or an automatic one whose label the hub lost when the prefix changed
+        # its words (Hayden Graham's pipeline nudge, 4 Dec) - not a person typing.
+        if str(message.get("body") or "").lstrip().lower().startswith(AI_PREFIX.lower()):
+            return "Rook or an automatic text, label lost"
         return "A person on our team, typing on Rook's phone (not Rook)"
     return sender(message)
 

@@ -345,3 +345,15 @@ def test_ryte_isnt_the_policy_authority():
     assert "never present yourself as the authority" in rookwatch.TALK
     assert "Never invent a process, policy, permission or promise" in \
         rookwatch.TOOL["input_schema"]["properties"]["better"]["description"]
+
+
+def test_an_unlabelled_ai_text_isnt_a_person():
+    """Hayden Graham (4 Dec): the pipeline nudge, "Rook (AI Agent): hey hayden, saw you started your lead lab
+    order...", lost its label and was quoted as "a person on our team, typing on Rook's phone"."""
+    nudge = {"from_me": True, "by": "", "body": "Rook (AI Agent): hey hayden, saw you started your lead lab order"}
+    typed = {"from_me": True, "by": "", "body": "hey hayden, call you in 5"}
+    assert rookwatch._who(nudge, "Hayden Graham", labelled=True) == "Rook or an automatic text, label lost"
+    assert not rookwatch.by_rook(nudge, labelled=True)                    # not judged as Rook's either
+    assert rookwatch._who(typed, "Hayden Graham", labelled=True).startswith("A person on our team")
+    line = rookwatch._quoted_line("Rook or an automatic text, label lost", nudge["body"], "Hayden Graham")
+    assert line.startswith("> *Rook or an automatic text, label lost:*")
