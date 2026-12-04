@@ -279,3 +279,32 @@ def test_rook_is_not_swayed_by_what_ryte_cannot_see():
     assert "claude.ai/artifact" in rookwatch.RULES and "Tre's rule" in rookwatch.RULES
     assert "Rook agreeing is not proof you were right" in rookwatch.TALK
     assert "never one that would break a team rule" in rookwatch.TALK
+
+
+def test_stop_talking_to_rook_in_plain_words():
+    """"create a stop prompt for Ryte to stop talking to rook"."""
+    from wilbyte.bot.mentions import parse
+    for said in ("stop talking to rook", "please stop talking to Rook.", "leave rook alone", "pause checking rook",
+                 "rook checks off", "rook qc off"):
+        request = parse(said)
+        assert (request.action, request.brief) == ("rookchecks", "off"), said
+    for said in ("start talking to rook again", "resume checking rook", "talk to rook again", "rook checks on"):
+        request = parse(said)
+        assert (request.action, request.brief) == ("rookchecks", "on"), said
+    assert parse("rook is talking too much to clients").action != "rookchecks"
+
+
+def test_off_stops_every_way_ryte_talks_to_rook(monkeypatch):
+    """Off: no question, no reply in a conversation already going, no answer when Rook tags Ryte."""
+    bot, guild, work, checks = _setup(monkeypatch, VERDICT)
+    bot.user = SimpleNamespace(id=42)
+    asyncio.run(client.rook_post(bot, _post(guild, work, "gotcha joseph, what email did you use for your trucker iul order?")))
+    assert len(checks.sent) == 1
+    _talking(monkeypatch, [{"reply": "should never be sent", "settled": False, "who_was_right": "unclear"}])
+    rookwatch.switch(True)
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "I thought the second order was under another email.",
+                                            ref=SimpleNamespace(message_id=9001), id=3)))
+    asyncio.run(client.rook_post(bot, _post(guild, checks, "<@42> quick question about a client here", id=4)))
+    asyncio.run(client.rook_post(bot, _post(guild, work, "what email did you use for the trucker order joseph?", id=5)))
+    assert len(checks.sent) == 1
+    rookwatch.switch(False)

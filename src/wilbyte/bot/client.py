@@ -2242,9 +2242,11 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                     await _rook_practice(bot, responder, message)
                 elif request.brief in ("off", "on"):
                     rookwatch.switch(request.brief == "off")
-                    await responder.send("🔕 **Rook checks are off.** I won't look at Rook's posts until "
-                                         "`@RYTE rook checks on`." if request.brief == "off" else
-                                         "🔎 **Rook checks are on.** I'll ask Rook about real mistakes in #rook-qc.")
+                    await responder.send(
+                        "🔕 **I've stopped talking to Rook.** No questions in #rook-qc, no replies if he answers, no "
+                        "answers if he tags me, and I'm not reading his texts. Back on with `@RYTE rook checks on`."
+                        if request.brief == "off" else
+                        "🔎 **I'm talking to Rook again.** I'll ask him about real mistakes in #rook-qc.")
                 else:
                     await responder.send(rookwatch.summary(await asyncio.to_thread(rookwatch.load)))
                 return

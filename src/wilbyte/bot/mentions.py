@@ -990,6 +990,14 @@ SALE_PRICES = re.compile(r"^\s*sale\s+prices?\b\W*(?P<what>test|go|new|again|res
                          r"(?P<rest>.*)$", re.IGNORECASE | re.DOTALL)
 
 
+#: "stop talking to rook" / "leave rook alone" - and back: "start talking to rook again".
+ROOK_TALK = re.compile(
+    r"^\s*(?:please\s+)?(?:(?P<stop>stop|pause|quit)\s+(?:talking\s+to|checking|correcting|messaging|qc'?ing)\s+rook"
+    r"|(?P<stop2>leave)\s+rook\s+alone"
+    r"|(?:start|resume)\s+(?:talking\s+to|checking)\s+rook(?:\s+again)?"
+    r"|talk\s+to\s+rook\s+again)\s*[.!?]*\s*$", re.IGNORECASE)
+
+
 def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
     """Read a mention's text into a request. Never raises - falls back to help."""
     from ..formats import find, find_label
@@ -1007,6 +1015,10 @@ def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
     if checks:
         return MentionRequest(action="rookchecks",
                               brief="test" if checks.group("test") else (checks.group("how") or "").casefold())
+    # "create a stop prompt for Ryte to stop talking to rook" - in plain words too.
+    talk = ROOK_TALK.match(text)
+    if talk:
+        return MentionRequest(action="rookchecks", brief="off" if (talk.group("stop") or talk.group("stop2")) else "on")
     # The sale: Lead Type | English's prices changed and put back.
     sale = SALE_PRICES.match(text)
     if sale:
@@ -1811,7 +1823,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > lesson before asking Rook or Nova. **lessons** lists them, **forget lesson 2**
 > @RYTE **you missed Bryce Evans - paid, nobody set it up** — a miss, counted
 > @RYTE **scorecard** — my last 7 days: real catches, false alarms, misses
-> @RYTE **rook checks** — the mistakes I've asked Rook about in #rook-qc and what he said · **rook checks off** / **on** · **rook test** — a practice correction in #rook-qc, to watch Ryte and Rook talk it through
+> @RYTE **rook checks** — the mistakes I've asked Rook about in #rook-qc and what he said · **rook checks off** / **on** · **rook test** — a practice correction in #rook-qc, to watch Ryte and Rook talk it through · **stop talking to rook** / **start talking to rook** — the same as rook checks off / on
 > @RYTE **sale prices** — Lead Type | English: the saved list and the sale prices. **new** starts another round, **go 11/30 1am to 12/2 11:59pm** sets it (Eastern), **cancel**, **on now** / **off now**
 > @RYTE **sheets off** — stop opening and flagging lead sheets (Google
 > suspended or down); **sheets on** to start again
