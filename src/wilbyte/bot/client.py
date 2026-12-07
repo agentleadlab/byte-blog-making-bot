@@ -19500,6 +19500,10 @@ DISPUTE_PAUSE_DM_ID = 1413148328375619665     # Nicole (nicolemaldonad0): pause 
 DISPUTE_KICK_TAG_ID = 1478905541001613444     # Kharyl (kharylmaye): kick them from Discord, privately too
 #: (7 Dec, later: "he has to message kharyl privately as well, or ... a group
 #: message" - Discord doesn't let a bot start a group DM, so each one privately.)
+#: "now on our server, i want ryte to tag nova to pause the diputer" (7 Dec) -
+#: Nova, tagged where the chargeback is. Nova's side has to take a pause from
+#: Ryte for this to do anything (lead-lab-ai nova_team_requests: bots never count).
+DISPUTE_NOVA_PAUSE = True
 #: The same client disputing again inside this long isn't asked about twice.
 DISPUTE_TELL_AGAIN_AFTER = timedelta(days=30)
 _TOLD_PATH = _state_dir() / "disputes-told.json"
@@ -19548,12 +19552,21 @@ async def _dispute_tell_team(bot, responder, found, where: str = "") -> None:
         link = f"\n[The dispute notice]({where})" if where else ""
         asks = (
             ("Nicole", DISPUTE_PAUSE_DM_ID,
-             f"Hi Nicole - {who} just disputed a payment{amount}. Please **pause all their leads** on the hub."
-             f"{link}\n-# From Ryte. Kharyl has been asked to remove them from Discord."),
+             f"Hi Nicole - {who} just disputed a payment{amount}. "
+             + ("I've asked Nova to **pause all their leads** - please check it's done on the hub."
+                if DISPUTE_NOVA_PAUSE else "Please **pause all their leads** on the hub.")
+             + f"{link}\n-# From Ryte. Kharyl has been asked to remove them from Discord."),
             ("Kharyl", DISPUTE_KICK_TAG_ID,
              f"Hi Kharyl - {who} just disputed a payment{amount}. Please **kick them from Discord**."
              f"{link}\n-# From Ryte. Nicole has been asked to pause their leads."),
         )
+        if DISPUTE_NOVA_PAUSE:
+            try:
+                await responder.send(
+                    f"<@{ROOK_NOVA_IDS['nova']}> please **pause all leads** for {who} - they disputed a "
+                    f"payment{amount}. Pause only; leave everything else as it is.{link}")
+            except Exception:
+                log.warning("Couldn't ask Nova to pause a disputer", exc_info=True)
         told, missed = [], []
         for person, uid, text in asks:
             try:

@@ -714,8 +714,17 @@ def test_nicole_and_kharyl_are_each_messaged_privately(monkeypatch):
     assert "pause all their leads" in dms[NICOLE][0] and "Jacob Livetz" in dms[NICOLE][0]
     assert "kick them from Discord" in dms[KHARYL][0] and "Jacob Livetz" in dms[KHARYL][0]
     assert "[The dispute notice](https://discord.com/channels/1/2/3)" in dms[KHARYL][0]
-    assert said == ["-# Nicole and Kharyl messaged privately for **Jacob Livetz** (jacob.l@example.com)."]
-    assert not any(str(KHARYL) in one or str(NICOLE) in one for one in said)    # nobody tagged in the channel
+    assert said[-1] == "-# Nicole and Kharyl messaged privately for **Jacob Livetz** (jacob.l@example.com)."
+    assert not any(str(KHARYL) in one or str(NICOLE) in one for one in said)    # neither tagged in the channel
+    assert "I've asked Nova to **pause all their leads**" in dms[NICOLE][0]
+
+
+def test_nova_is_tagged_to_pause_them(monkeypatch):
+    """"now on our server, i want ryte to tag nova to pause the diputer"."""
+    _, said = _tell(monkeypatch, _notice())
+    assert said[0].startswith("<@1529479205165858923> please **pause all leads** for **Jacob Livetz** "
+                              "(jacob.l@example.com) - they disputed a payment")
+    assert "Pause only" in said[0]
 
 
 def test_the_same_client_again_isnt_asked_twice(monkeypatch):
@@ -727,5 +736,5 @@ def test_the_same_client_again_isnt_asked_twice(monkeypatch):
 def test_whoever_cant_be_messaged_is_said(monkeypatch):
     dms, said = _tell(monkeypatch, _notice(), fails=(KHARYL,))
     assert NICOLE in dms and KHARYL not in dms
-    assert "Nicole messaged privately" in said[0]
-    assert "<@822523319986290719> ⚠ I couldn't message Kharyl privately - please ask Kharyl to kick them from Discord" in said[0]
+    assert "Nicole messaged privately" in said[-1]
+    assert "<@822523319986290719> ⚠ I couldn't message Kharyl privately - please ask Kharyl to kick them from Discord" in said[-1]
