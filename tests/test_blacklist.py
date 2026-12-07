@@ -487,3 +487,70 @@ def test_a_token_that_cant_edit_contacts_is_said_once_in_words(monkeypatch):
 
     assert done == [] and len(problems) == 1 and crm.tried == 1
     assert "Edit Contacts" in problems[0]
+
+
+# "when we receive dispute, just have ryte blacklist them immediately without waiting to finish the
+# rebuttal" (7 Dec 2026) - the notice as it lands in #disputed-payments, tagged by its email, no button.
+
+def _notice(name="Jacob Livetz", email="jacob.l@example.com"):
+    return ("Disputed Payment | Elevateqs ❌\nARN: 24556406310810180838637\n"
+            f"Customer Name: {name}\n" + (f"Customer Email: {email}\n" if email else "")
+            + "Card Number (Last 4): 1436\nTransaction Date: 11/5/2026\nDispute Amount: $ 1,552.50")
+
+
+def _dispute(monkeypatch, notice, *, contacts, on=True):
+    crm = Crm(contacts)
+    monkeypatch.setattr(ghl, "GHLClient", lambda token, location, **kw: crm)
+    monkeypatch.setattr(bot_client, "DISPUTE_BLACKLIST_AUTO", on)
+    monkeypatch.setattr(bot_client, "_all_text", lambda message: message.content)
+    pressed = []
+    monkeypatch.setattr(bot_client.views, "ConfirmView", lambda **kw: pressed.append(kw))
+    said = []
+
+    class Responder:
+        async def send(self, content=None, **kw):
+            said.append(content or "")
+
+    monkeypatch.setattr(bot_client, "_chargeback_responder", lambda bot: Responder())
+    config = SimpleNamespace(secrets=SimpleNamespace(ghl_api_token="t", ghl_location_id="l",
+                                                     ghl_blacklist_tag="blacklisted"))
+    message = SimpleNamespace(content=notice, jump_url="https://discord.com/channels/1/2/3")
+    asyncio.run(bot_client.handle_dispute(SimpleNamespace(config=config), message))
+    return crm, said, pressed
+
+
+JACOB = {"id": "j1", "firstName": "Jacob", "lastName": "Livetz", "email": "jacob.l@example.com", "tags": []}
+
+
+def test_a_dispute_blacklists_them_straight_away(monkeypatch):
+    crm, said, pressed = _dispute(monkeypatch, _notice(), contacts=[JACOB, JAY])
+    assert crm.tagged == [("j1", ["blacklisted"])] and pressed == []          # no button, only that email
+    assert any("Blacklisted" in one and "Jacob Livetz" in one for one in said)
+    assert said[0].startswith("⚖️ **Chargeback**")                           # the flag first, then the tag
+
+
+def test_the_second_dispute_on_the_same_email_is_already_done(monkeypatch):
+    tagged = {**JACOB, "tags": ["blacklisted"]}
+    crm, said, _ = _dispute(monkeypatch, _notice("Logan livetz"), contacts=[tagged])
+    assert crm.tagged == [] and any("already **blacklisted**" in one for one in said)
+
+
+def test_never_by_name_alone(monkeypatch):
+    crm, said, _ = _dispute(monkeypatch, _notice(email=""), contacts=[JACOB])
+    assert crm.tagged == [] and any("no email" in one for one in said)
+
+
+def test_nobody_in_ghl_with_that_email(monkeypatch):
+    crm, said, _ = _dispute(monkeypatch, _notice(), contacts=[JAY])
+    assert crm.tagged == [] and any("isn't in GHL" in one for one in said)
+
+
+def test_a_different_name_in_ghl_is_said(monkeypatch):
+    crm, said, _ = _dispute(monkeypatch, _notice("Logan livetz"), contacts=[JACOB])
+    assert crm.tagged == [("j1", ["blacklisted"])]
+    assert any("The notice says **Logan livetz**; GHL has that email as **Jacob Livetz**" in one for one in said)
+
+
+def test_switched_off_tags_nobody(monkeypatch):
+    crm, said, _ = _dispute(monkeypatch, _notice(), contacts=[JACOB], on=False)
+    assert crm.tagged == [] and not any("Blacklisted" in one for one in said)

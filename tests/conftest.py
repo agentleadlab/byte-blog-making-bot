@@ -42,6 +42,8 @@ def _said_nothing_yet(tmp_path, monkeypatch):
     # chargeback alert is only flagged.
     from wilbyte.bot import client as _client
     monkeypatch.setattr(_client, "CHARGEBACK_AUTO", False)
+    # Nor tags anyone blacklisted in GHL on its own; tests that want it switch it on.
+    monkeypatch.setattr(_client, "DISPUTE_BLACKLIST_AUTO", False)
     monkeypatch.setattr(_client, "_BUILT_PATH", tmp_path / "rebuttals-built.json")
     from wilbyte import rookwatch as _rookwatch
     monkeypatch.setattr(_rookwatch, "PATH", tmp_path / "rook-checks.json")
