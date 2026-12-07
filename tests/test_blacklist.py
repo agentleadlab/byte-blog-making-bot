@@ -738,3 +738,33 @@ def test_whoever_cant_be_messaged_is_said(monkeypatch):
     assert NICOLE in dms and KHARYL not in dms
     assert "Nicole messaged privately" in said[-1]
     assert "<@822523319986290719> ⚠ I couldn't message Kharyl privately - please ask Kharyl to kick them from Discord" in said[-1]
+
+
+def test_nova_is_only_asked_when_it_can_act(monkeypatch):
+    """Nova pauses only on its exact sentence (name, email, "$1,552.50"); without the email or the amount it
+    would ignore the ask in silence, so Nicole is asked to pause them herself."""
+    for notice in (_notice(email=""), _notice().replace("Dispute Amount: $ 1,552.50", "")):
+        dms, said = _tell(monkeypatch, notice)
+        monkeypatch.setattr(bot_client, "_TOLD_PATH", bot_client._TOLD_PATH.with_name(f"t{len(notice)}.json"))
+        assert not any("1529479205165858923" in one for one in said)
+        assert "Please **pause all their leads** on the hub. (Nova couldn't be asked" in dms[NICOLE][0]
+
+
+def test_rytes_sentence_is_the_one_nova_takes(monkeypatch):
+    """lead-lab-ai distro/nova_ryte_dispute.py's DISPUTE pattern, copied: Nova ignores a reworded ask, so
+    Ryte's sentence must not drift from it."""
+    import re
+
+    dash = r"[-–—]"
+    nova = re.compile(
+        r"^\s*please\s+\*\*pause all leads\*\*\s+for\s+\*\*(?P<name>[^*\n]{1,80})\*\*\s+"
+        r"\((?P<email>[^\s()<>]+@[^\s()<>]+)\)\s*" + dash + r"\s*"
+        r"they disputed a payment for\s+\$(?P<amount>\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)\.\s+"
+        r"Pause only; leave everything else as it is\.\s*"
+        r"(?:\[The dispute notice\]\(<?(?P<link>https?://[^\s()<>]+)>?\))?\s*$", re.I)
+    for n, where in enumerate(("https://discord.com/channels/1/2/3", "")):
+        monkeypatch.setattr(bot_client, "_TOLD_PATH", bot_client._TOLD_PATH.with_name(f"nova{n}.json"))
+        _, said = _tell(monkeypatch, _notice(), where=where)
+        asked = re.sub(r"<@!?\d+>", " ", said[0]).strip()
+        got = nova.match(asked)
+        assert got and got["email"] == "jacob.l@example.com" and got["amount"] == "1,552.50", said[0]

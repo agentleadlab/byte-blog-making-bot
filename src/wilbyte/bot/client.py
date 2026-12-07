@@ -19549,18 +19549,25 @@ async def _dispute_tell_team(bot, responder, found, where: str = "") -> None:
         _dispute_told(key, now)
         who = f"**{name or 'A client'}**" + (f" ({email})" if email else "")
         amount = f" for {found.amount}" if getattr(found, "amount", "") else ""
+        # Nova takes only its exact sentence (lead-lab-ai distro/nova_ryte_dispute.py: a name, an
+        # email and a "$1,552.50" amount). Without them it would ignore the ask in silence, so Nicole
+        # is asked to pause them herself instead.
+        nova = DISPUTE_NOVA_PAUSE and bool(name) and "@" in email and bool(
+            re.fullmatch(r"\$(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{2})?", str(getattr(found, "amount", "") or "")))
         link = f"\n[The dispute notice]({where})" if where else ""
         asks = (
             ("Nicole", DISPUTE_PAUSE_DM_ID,
              f"Hi Nicole - {who} just disputed a payment{amount}. "
              + ("I've asked Nova to **pause all their leads** - please check it's done on the hub."
-                if DISPUTE_NOVA_PAUSE else "Please **pause all their leads** on the hub.")
+                if nova else "Please **pause all their leads** on the hub."
+                + (" (Nova couldn't be asked - the notice is missing their email or amount.)"
+                   if DISPUTE_NOVA_PAUSE else ""))
              + f"{link}\n-# From Ryte. Kharyl has been asked to remove them from Discord."),
             ("Kharyl", DISPUTE_KICK_TAG_ID,
              f"Hi Kharyl - {who} just disputed a payment{amount}. Please **kick them from Discord**."
              f"{link}\n-# From Ryte. Nicole has been asked to pause their leads."),
         )
-        if DISPUTE_NOVA_PAUSE:
+        if nova:
             try:
                 await responder.send(
                     f"<@{ROOK_NOVA_IDS['nova']}> please **pause all leads** for {who} - they disputed a "
