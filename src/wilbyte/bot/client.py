@@ -19454,13 +19454,10 @@ async def handle_dispute(bot: "WilByteBot", message) -> None:
         log.exception("Couldn't flag that chargeback")
 
     # "when we receive dispute, just have ryte blacklist them immediately
-    # without waiting to finish the rebuttal" - before the rebuttal starts.
-    try:
-        await _blacklist_on_dispute(responder, bot.config, found)
-    except Exception:
-        log.exception("Couldn't blacklist after that chargeback")
-        await responder.send(f"⚠ Couldn't blacklist **{found.customer_name or 'them'}** on my own - "
-                             "`@RYTE blacklist` and their email to do it.")
+    # without waiting to finish the rebuttal" - and "can it make sure it
+    # confirms to me first": the button goes up now, the rebuttal doesn't
+    # wait for anyone to press it.
+    _also_running(asyncio.get_running_loop().create_task(_blacklist_on_dispute(responder, bot.config, found)))
 
     # "i want ryte to be able to do what i did": the rebuttal built as the
     # alert lands, for a person to read and file. Once per dispute.
@@ -19485,20 +19482,33 @@ async def handle_dispute(bot: "WilByteBot", message) -> None:
 
 #: Build each dispute's rebuttal as its alert lands. False: flag only.
 CHARGEBACK_AUTO = True
-#: Tag the disputing client blacklisted in GHL the moment the alert lands, no
-#: button (7 Dec 2026: "just have ryte blacklist them immediately without
-#: waiting to finish the rebuttal"). By the notice's email only.
+#: Ask to tag the disputing client blacklisted in GHL the moment the alert
+#: lands (7 Dec 2026: "just have ryte blacklist them immediately without
+#: waiting to finish the rebuttal" ... "can it make sure it confirms to me
+#: first"). By the notice's email only; tagged on the button.
 DISPUTE_BLACKLIST_AUTO = True
+#: How long the blacklist button waits for someone to press it.
+DISPUTE_BLACKLIST_WAIT = 24 * 3600
 
 
 async def _blacklist_on_dispute(responder, config: Config, found) -> list[str]:
-    """The disputing client tagged blacklisted in GHL, said where the
-    chargeback is. Who was tagged.
+    """The disputing client looked up in GHL and, once somebody presses the
+    button, tagged blacklisted - asked where the chargeback is. Who was tagged.
 
     By the email on the notice and nothing else: a name alone could be another
     paying client, who'd stop getting leads and never know why. No email, or
     nobody in GHL with it, is said plainly and left to a person.
     """
+    try:
+        return await _blacklist_on_dispute_asked(responder, config, found)
+    except Exception:
+        log.exception("Couldn't blacklist after that chargeback")
+        await responder.send(f"⚠ Couldn't blacklist **{found.customer_name or 'them'}** on my own - "
+                             "`@RYTE blacklist` and their email to do it.")
+        return []
+
+
+async def _blacklist_on_dispute_asked(responder, config: Config, found) -> list[str]:
     if not DISPUTE_BLACKLIST_AUTO:
         return []
     name = " ".join(str(found.customer_name or "").split()) or "This client"
@@ -19519,20 +19529,36 @@ async def _blacklist_on_dispute(responder, config: Config, found) -> list[str]:
     if not left:
         await responder.send(f"🚫 **{name}** ({email}) is already **{tag}** in GHL.")
         return []
-    done, trouble = await asyncio.to_thread(jobs.blacklist_them, config, left, tag)
-    lines = [f"🚫 **Blacklisted** in GHL ({tag}): " + ", ".join(f"**{one}**" for one in done) + f" - {email}"
-             if done else ""]
+
     def plain_name(one: dict) -> str:
         return " ".join(f"{one.get('firstName') or ''} {one.get('lastName') or ''}".split()) \
             or str(one.get("contactName") or "").strip() or "(no name in GHL)"
 
-    if done and name != "This client" and name.casefold() not in {plain_name(one).casefold() for one in left}:
-        lines.append(f"-# The notice says **{name}**; GHL has that email as "
-                     + ", ".join(f"**{plain_name(one)}**" for one in left) + ".")
+    view = views.ConfirmView(requester_id=None, timeout=DISPUTE_BLACKLIST_WAIT,
+                             label=f"Blacklist {len(left)}", emoji="🚫", danger=True)
+    ping = _unmarked_ping(config)
+    differs = name != "This client" and name.casefold() not in {plain_name(one).casefold() for one in left}
+    await responder.send(
+        (f"{ping} " if ping else "") + f"🚫 **Blacklist {name}?** Tagging **{tag}** in GHL:\n"
+        + "\n".join(f"• **{plain_name(one)}** - {email}" for one in left)
+        + (f"\n⚠ The notice says **{name}**; GHL has that email as "
+           + ", ".join(f"**{plain_name(one)}**" for one in left) + "." if differs else "")
+        + ("\n⚠ More than one GHL contact has this email - all of them get the tag." if len(left) > 1 else "")
+        + "\n-# Nothing is tagged until someone presses it. The rebuttal is building either way.",
+        view=view)
+    await view.wait()
+    if not view.confirmed:
+        if not view.answered:
+            await responder.send(f"-# Nobody pressed it, so **{name}** wasn't blacklisted. "
+                                 f"`@RYTE blacklist {email}` to do it.")
+        return []
+    done, trouble = await asyncio.to_thread(jobs.blacklist_them, config, left, tag)
+    lines = [f"🚫 **Blacklisted** in GHL ({tag}): " + ", ".join(f"**{one}**" for one in done) + f" - {email}"
+             if done else ""]
     lines += [f"⚠ {one}" for one in trouble]
     if done:
-        lines.append("-# Done as the dispute landed. Kicking them from Discord and stopping their leads on the hub "
-                     "are still a person's. Wrong person? Take the tag off their GHL contact.")
+        lines.append("-# Kicking them from Discord and stopping their leads on the hub are still a person's. "
+                     "Wrong person? Take the tag off their GHL contact.")
     await responder.send("\n".join(line for line in lines if line) or f"⚠ **{name}** wasn't tagged.")
     return done
 _BUILT_PATH = _state_dir() / "rebuttals-built.json"
