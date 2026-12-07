@@ -677,48 +677,55 @@ def test_since_a_date(monkeypatch):
 # "can you have ryte where we have disputes right, it message nicole dm her privately ... to pause that
 # agent, then tag kharyl to kick them out on discord" (7 Dec 2026).
 
-def _tell(monkeypatch, notice, *, dm_fails=False, where="https://discord.com/channels/1/2/3"):
+def _tell(monkeypatch, notice, *, fails=(), where="https://discord.com/channels/1/2/3"):
     from wilbyte import rebuttal as rules_doc
 
     monkeypatch.setattr(bot_client, "DISPUTE_TELL_TEAM", True)
-    dms, said = [], []
+    dms, said = {}, []
 
-    class Nicole:
+    class Person:
+        def __init__(self, uid):
+            self.uid = uid
+
         async def send(self, text, **kw):
-            if dm_fails:
+            if self.uid in fails:
                 raise RuntimeError("Cannot send messages to this user")
-            dms.append(text)
+            dms.setdefault(self.uid, []).append(text)
 
-    async def fetch_user(i):
-        assert i == bot_client.DISPUTE_PAUSE_DM_ID
-        return Nicole()
+    async def fetch_user(uid):
+        return Person(uid)
 
     class Responder:
         async def send(self, content=None, **kw):
             said.append(content or "")
 
-    bot = SimpleNamespace(get_user=lambda i: None, fetch_user=fetch_user,
+    bot = SimpleNamespace(get_user=lambda uid: None, fetch_user=fetch_user,
                           config=SimpleNamespace(secrets=SimpleNamespace(discord_notify_user_id="822523319986290719")))
     asyncio.run(bot_client._dispute_tell_team(bot, Responder(), rules_doc.read_facts(notice), where))
     return dms, said
 
 
-def test_nicole_is_asked_privately_and_kharyl_is_tagged(monkeypatch):
+NICOLE, KHARYL = 1413148328375619665, 1478905541001613444
+
+
+def test_nicole_and_kharyl_are_each_messaged_privately(monkeypatch):
+    """"he has to message kharyl privately as well" - no group DM for a bot, so one each."""
     dms, said = _tell(monkeypatch, _notice())
-    assert len(dms) == 1 and "Jacob Livetz" in dms[0] and "pause all their leads" in dms[0]
-    assert "[The dispute notice](https://discord.com/channels/1/2/3)" in dms[0]
-    assert said[0].startswith("<@1478905541001613444> please kick **Jacob Livetz** (jacob.l@example.com) from Discord")
-    assert "Nicole has been messaged privately" in said[0]
-    assert "1413148328375619665" not in said[0]                     # Nicole isn't tagged in the channel
+    assert "pause all their leads" in dms[NICOLE][0] and "Jacob Livetz" in dms[NICOLE][0]
+    assert "kick them from Discord" in dms[KHARYL][0] and "Jacob Livetz" in dms[KHARYL][0]
+    assert "[The dispute notice](https://discord.com/channels/1/2/3)" in dms[KHARYL][0]
+    assert said == ["-# Nicole and Kharyl messaged privately for **Jacob Livetz** (jacob.l@example.com)."]
+    assert not any(str(KHARYL) in one or str(NICOLE) in one for one in said)    # nobody tagged in the channel
 
 
 def test_the_same_client_again_isnt_asked_twice(monkeypatch):
     _tell(monkeypatch, _notice("Jacob Livetz"))
     dms, said = _tell(monkeypatch, _notice("Logan livetz"))         # same email, second notice
-    assert dms == [] and said == []
+    assert dms == {} and said == []
 
 
-def test_when_nicole_cant_be_messaged_its_said(monkeypatch):
-    dms, said = _tell(monkeypatch, _notice(), dm_fails=True)
-    assert dms == [] and "<@1478905541001613444>" in said[0]
-    assert "couldn't message Nicole privately" in said[0] and "<@822523319986290719>" in said[0]
+def test_whoever_cant_be_messaged_is_said(monkeypatch):
+    dms, said = _tell(monkeypatch, _notice(), fails=(KHARYL,))
+    assert NICOLE in dms and KHARYL not in dms
+    assert "Nicole messaged privately" in said[0]
+    assert "<@822523319986290719> ⚠ I couldn't message Kharyl privately - please ask Kharyl to kick them from Discord" in said[0]

@@ -19497,7 +19497,9 @@ DISPUTE_BLACKLIST_WAIT = 24 * 3600
 #: discord".
 DISPUTE_TELL_TEAM = True
 DISPUTE_PAUSE_DM_ID = 1413148328375619665     # Nicole (nicolemaldonad0): pause their leads, privately
-DISPUTE_KICK_TAG_ID = 1478905541001613444     # Kharyl (kharylmaye): kick them from Discord
+DISPUTE_KICK_TAG_ID = 1478905541001613444     # Kharyl (kharylmaye): kick them from Discord, privately too
+#: (7 Dec, later: "he has to message kharyl privately as well, or ... a group
+#: message" - Discord doesn't let a bot start a group DM, so each one privately.)
 #: The same client disputing again inside this long isn't asked about twice.
 DISPUTE_TELL_AGAIN_AFTER = timedelta(days=30)
 _TOLD_PATH = _state_dir() / "disputes-told.json"
@@ -19522,8 +19524,9 @@ def _dispute_told(key: str, now: datetime) -> None:
 
 
 async def _dispute_tell_team(bot, responder, found, where: str = "") -> None:
-    """Nicole, privately, to pause the agent's leads; Kharyl, tagged where the
-    chargeback is, to kick them from Discord. Once per client a month."""
+    """Nicole, privately, to pause the agent's leads; Kharyl, privately, to
+    kick them from Discord. Once per client a month. Where the chargeback is,
+    only that they were told - or who couldn't be, with a ping."""
     if not DISPUTE_TELL_TEAM:
         return
     try:
@@ -19543,21 +19546,32 @@ async def _dispute_tell_team(bot, responder, found, where: str = "") -> None:
         who = f"**{name or 'A client'}**" + (f" ({email})" if email else "")
         amount = f" for {found.amount}" if getattr(found, "amount", "") else ""
         link = f"\n[The dispute notice]({where})" if where else ""
-        dm = (f"Hi Nicole - {who} just disputed a payment{amount}. Please **pause all their leads** on the hub."
-              f"{link}\n-# From Ryte. Kharyl is being asked to remove them from Discord.")
-        told = False
-        try:
-            nicole = bot.get_user(DISPUTE_PAUSE_DM_ID) or await bot.fetch_user(DISPUTE_PAUSE_DM_ID)
-            await nicole.send(dm)
-            told = True
-        except Exception:
-            log.warning("Couldn't DM Nicole about a dispute", exc_info=True)
+        asks = (
+            ("Nicole", DISPUTE_PAUSE_DM_ID,
+             f"Hi Nicole - {who} just disputed a payment{amount}. Please **pause all their leads** on the hub."
+             f"{link}\n-# From Ryte. Kharyl has been asked to remove them from Discord."),
+            ("Kharyl", DISPUTE_KICK_TAG_ID,
+             f"Hi Kharyl - {who} just disputed a payment{amount}. Please **kick them from Discord**."
+             f"{link}\n-# From Ryte. Nicole has been asked to pause their leads."),
+        )
+        told, missed = [], []
+        for person, uid, text in asks:
+            try:
+                user = bot.get_user(uid) or await bot.fetch_user(uid)
+                await user.send(text)
+                told.append(person)
+            except Exception:
+                log.warning("Couldn't DM %s about a dispute", person, exc_info=True)
+                missed.append(person)
         ping = _unmarked_ping(bot.config)
-        await responder.send(
-            f"<@{DISPUTE_KICK_TAG_ID}> please kick {who} from Discord - they disputed a payment{amount}.\n"
-            + ("-# Nicole has been messaged privately to pause their leads." if told else
-               (f"{ping} " if ping else "") + "⚠ I couldn't message Nicole privately, so their leads aren't "
-               "paused yet - please tell her."))
+        jobs_of = {"Nicole": "pause their leads", "Kharyl": "kick them from Discord"}
+        line = f"-# {' and '.join(told)} messaged privately for {who}." if told else ""
+        if missed:
+            line = ((line + "\n") if line else "") + (f"{ping} " if ping else "") + "⚠ I couldn't message " + \
+                " or ".join(missed) + " privately - please ask " + \
+                " and ".join(f"{one} to {jobs_of[one]}" for one in missed) + f" for {who}."
+        if line:
+            await responder.send(line)
     except Exception:
         log.exception("Couldn't pass that dispute on to Nicole and Kharyl")
 
