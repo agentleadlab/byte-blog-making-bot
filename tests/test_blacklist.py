@@ -554,3 +554,73 @@ def test_a_different_name_in_ghl_is_said(monkeypatch):
 def test_switched_off_tags_nobody(monkeypatch):
     crm, said, _ = _dispute(monkeypatch, _notice(), contacts=[JACOB], on=False)
     assert crm.tagged == [] and not any("Blacklisted" in one for one in said)
+
+
+# "we have few names that disputed, can ryte do those all for blacklist" (7 Dec 2026).
+
+def test_blacklist_disputes_is_understood():
+    from wilbyte.bot import mentions
+
+    for typed in ("blacklist disputes", "blacklist all disputes", "blacklist all the disputes",
+                  "blacklist everyone who disputed", "blacklist chargebacks", "blacklist disputes since 11/1/2026"):
+        request = mentions.parse(f"<@1> {typed}")
+        assert request.action == "blacklistdisputes", typed
+    assert mentions.parse("<@1> blacklist disputes since 11/1/2026").brief == "11/1/2026"
+    assert mentions.parse("<@1> blacklist Juliana Hernandez").action == "blacklist"
+
+
+def _past(monkeypatch, notices, *, contacts, press=True, since=""):
+    from datetime import datetime, timezone
+
+    crm = Crm(contacts)
+    monkeypatch.setattr(ghl, "GHLClient", lambda token, location, **kw: crm)
+    monkeypatch.setattr(bot_client, "_all_text", lambda message: message.content)
+
+    class Pressed(Button):
+        pass
+
+    Pressed.press = press
+    monkeypatch.setattr(bot_client.views, "ConfirmView", Pressed)
+
+    class Channel:
+        def history(self, limit=None):
+            async def gen():
+                for at, text in notices:
+                    yield SimpleNamespace(content=text, created_at=datetime(*at, tzinfo=timezone.utc))
+            return gen()
+
+    said = []
+
+    async def send(content=None, *, embed=None, file=None, view=None):
+        said.append(content or getattr(embed, "description", "") or "")
+
+    config = SimpleNamespace(
+        secrets=SimpleNamespace(ghl_api_token="t", ghl_location_id="l", ghl_blacklist_tag="blacklisted",
+                                discord_dispute_channel_id="55"),
+        discord=SimpleNamespace(approval_timeout_seconds=1))
+    bot = SimpleNamespace(get_channel=lambda i: Channel())
+    asyncio.run(bot_client._blacklist_disputes(bot, SimpleNamespace(send=send, requester_id=1), config, since))
+    return crm, said
+
+
+def test_every_past_dispute_on_one_button(monkeypatch):
+    notices = [((2026, 12, 4), _notice("Jacob Livetz")),
+               ((2026, 12, 4), _notice("Logan livetz")),                 # the same email twice: once
+               ((2026, 11, 20), _notice("Juliana Hernandez", "hjuliana650@gmail.com")),
+               ((2026, 11, 2), _notice("No Email Person", email="")),
+               ((2026, 11, 1), "Ban him @here")]                         # a person talking, not a notice
+    crm, said = _past(monkeypatch, notices, contacts=[JACOB, JULIANA, JAY])
+    assert sorted(crm.tagged) == [("c1", ["blacklisted"]), ("j1", ["blacklisted"])]
+    assert "**4 dispute notice(s)** - **2** client(s) with an email" in said[0]
+    assert "**No Email Person**" in said[0]
+
+
+def test_nothing_is_tagged_without_the_button(monkeypatch):
+    crm, _ = _past(monkeypatch, [((2026, 12, 4), _notice())], contacts=[JACOB], press=False)
+    assert crm.tagged == []
+
+
+def test_since_a_date(monkeypatch):
+    notices = [((2026, 12, 4), _notice()), ((2026, 10, 1), _notice("Juliana Hernandez", "hjuliana650@gmail.com"))]
+    crm, said = _past(monkeypatch, notices, contacts=[JACOB, JULIANA], since="11/1/2026")
+    assert crm.tagged == [("j1", ["blacklisted"])] and "since 11/1/2026" in said[0]

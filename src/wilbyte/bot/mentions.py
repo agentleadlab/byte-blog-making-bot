@@ -1325,6 +1325,14 @@ def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
     if re.match(r"\s*(?:paid\s+(?:but\s+)?not\s+set\s*up|not\s+set\s*up|unset|payra\s+(?:setup|set\s*up|cards?))\s*[.?!]*\s*$",
                 text, re.IGNORECASE):
         return MentionRequest(action="notsetup", brief=text)
+    # "we have few names that disputed, can ryte do those all for blacklist" -
+    # every disputing client in the dispute channel, tagged on one button.
+    disputed = re.match(
+        r"\s*(?:black\s*list|blacklisted)\s+(?:all\s+(?:of\s+)?(?:the\s+)?|the\s+|every(?:one|body)\s+(?:who|that)\s+)?"
+        r"(?:disputes?|disputed|disputers|chargebacks?|charged\s+back)\b(?:\s+(?:since|from)\s+(?P<since>.+?))?\s*[.?!]*\s*$",
+        text, re.IGNORECASE)
+    if disputed:
+        return MentionRequest(action="blacklistdisputes", brief=(disputed.group("since") or "").strip())
     # "can ryte backfill the chargback to add on the tracker? i havent added
     # them in a while" - every notice in the dispute channel not on it yet.
     backfill = re.match(r"\s*(?:backfill|catch\s*up|fill\s+in)\s+(?:the\s+)?(?:chargebacks?\s+|dispute\s+)?"
@@ -1835,7 +1843,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > @RYTE **how many are going live thursday** — who the board says goes live
 > on a day, with what they bought and whether their card is ticked. Any day:
 > tomorrow, monday, 09/18
-> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL
+> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL · **blacklist disputes** — everyone in the dispute channel, on one button
 > after a chargeback. Shows every contact that matches before anything is
 > written, and never tags on a name it only half-matched
 > @RYTE **quiet auto** — just the next 10 quiet channels, the same way as **quiet**. **quiet retry**

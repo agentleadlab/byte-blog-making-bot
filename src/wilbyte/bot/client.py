@@ -2410,6 +2410,10 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                                      **({"anyway": why} if anyway else {}))
                 return
 
+            if request.action == "blacklistdisputes":
+                await _blacklist_disputes(bot, responder, config, request.brief or "")
+                return
+
             if request.action == "blacklist":
                 await _blacklist_them(responder, config, request.brief or "")
                 return
@@ -5964,6 +5968,63 @@ async def _blacklist_them(responder: Responder, config: Config, asked: str) -> N
     said = [f"🚫 Tagged **{one}**" for one in done]
     said += [f"⚠ {one}" for one in trouble]
     await responder.send("\n".join(said) or "Nothing was tagged.")
+
+
+async def _blacklist_disputes(bot, responder: Responder, config: Config, since_said: str = "") -> None:
+    """`@RYTE blacklist disputes` - every disputing client in the dispute
+    channel, by the email on their notice, shown and tagged on one button.
+
+    For the disputes from before Ryte tagged them as they landed. By email
+    only, like the live ones; a notice with no email is listed for a person.
+    """
+    from .. import rebuttal as rules_doc
+
+    since = rules_doc.as_date(since_said) if since_said else None
+    if since_said and since is None:
+        await responder.send(f"I can't read “{since_said}” as a date - try `blacklist disputes since 11/1/2026`.")
+        return
+    where = getattr(config.secrets, "discord_dispute_channel_id", None)
+    channel = bot.get_channel(int(where)) if where and str(where).isdigit() else None
+    if channel is None:
+        await responder.send("I don't know the dispute channel - DISCORD_DISPUTE_CHANNEL_ID isn't set.")
+        return
+    asks, seen, no_email, notices = [], set(), [], 0
+    try:
+        async for one in channel.history(limit=2000):
+            when = getattr(one, "created_at", None)
+            if since is not None and when is not None and when.date() < since:
+                continue
+            said = _all_text(one).strip()
+            if not said:
+                continue
+            found = rules_doc.read_facts(said)
+            if len(found.missing()) >= 3 and not found.arn and not found.mid:
+                continue                                  # not a dispute notice
+            notices += 1
+            name = " ".join(str(found.customer_name or "").split())
+            email = " ".join(str(found.customer_email or "").split())
+            if "@" not in email:
+                no_email.append(name or "(no name)")
+                continue
+            if email.casefold() in seen:
+                continue
+            seen.add(email.casefold())
+            asks.append((name, email))
+    except Exception:
+        log.warning("Couldn't read back through the dispute channel", exc_info=True)
+        await responder.send("I couldn't read back through the dispute channel.")
+        return
+    if not notices:
+        await responder.send("No dispute notices in the dispute channel" + (f" since {since_said}." if since else "."))
+        return
+    head = (f"⚖️ **{notices} dispute notice(s)**" + (f" since {since_said}" if since else "")
+            + f" - **{len(asks)}** client(s) with an email.")
+    if no_email:
+        head += "\n⚠ No email on the notice, so not tagged (do these by hand): " + ", ".join(
+            f"**{one}**" for one in sorted(set(no_email)))
+    await responder.send(head)
+    if asks:
+        await _blacklist_several(responder, config, asks)
 
 
 async def _blacklist_several(responder: Responder, config: Config, asks) -> None:
