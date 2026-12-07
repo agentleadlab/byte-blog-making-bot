@@ -19458,6 +19458,9 @@ async def handle_dispute(bot: "WilByteBot", message) -> None:
     # confirms to me first": the button goes up now, the rebuttal doesn't
     # wait for anyone to press it.
     _also_running(asyncio.get_running_loop().create_task(_blacklist_on_dispute(responder, bot.config, found)))
+    # "it message nicole dm her privately ... to pause that agent, then tag
+    # kharyl to kick them out on discord".
+    _also_running(asyncio.get_running_loop().create_task(_dispute_tell_team(bot, responder, found, where)))
 
     # "i want ryte to be able to do what i did": the rebuttal built as the
     # alert lands, for a person to read and file. Once per dispute.
@@ -19489,6 +19492,74 @@ CHARGEBACK_AUTO = True
 DISPUTE_BLACKLIST_AUTO = True
 #: How long the blacklist button waits for someone to press it.
 DISPUTE_BLACKLIST_WAIT = 24 * 3600
+#: Who's told when a dispute lands (7 Dec 2026): "message nicole dm her
+#: privately ... to pause that agent, then tag kharyl to kick them out on
+#: discord".
+DISPUTE_TELL_TEAM = True
+DISPUTE_PAUSE_DM_ID = 1413148328375619665     # Nicole (nicolemaldonad0): pause their leads, privately
+DISPUTE_KICK_TAG_ID = 1478905541001613444     # Kharyl (kharylmaye): kick them from Discord
+#: The same client disputing again inside this long isn't asked about twice.
+DISPUTE_TELL_AGAIN_AFTER = timedelta(days=30)
+_TOLD_PATH = _state_dir() / "disputes-told.json"
+
+
+def _disputes_told() -> dict:
+    try:
+        held = json.loads(_TOLD_PATH.read_text(encoding="utf-8"))
+        return held if isinstance(held, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _dispute_told(key: str, now: datetime) -> None:
+    held = _disputes_told()
+    held[key] = now.isoformat(timespec="seconds")
+    try:
+        _TOLD_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _TOLD_PATH.write_text(json.dumps(dict(list(held.items())[-2000:])), encoding="utf-8")
+    except OSError:
+        log.warning("Couldn't remember that a dispute was passed on", exc_info=True)
+
+
+async def _dispute_tell_team(bot, responder, found, where: str = "") -> None:
+    """Nicole, privately, to pause the agent's leads; Kharyl, tagged where the
+    chargeback is, to kick them from Discord. Once per client a month."""
+    if not DISPUTE_TELL_TEAM:
+        return
+    try:
+        name = " ".join(str(found.customer_name or "").split())
+        email = " ".join(str(found.customer_email or "").split())
+        key = (email or name or str(found.arn or "")).casefold()
+        if not key:
+            return
+        now = datetime.now(timezone.utc)
+        last = _disputes_told().get(key)
+        try:
+            if last and now - datetime.fromisoformat(last) < DISPUTE_TELL_AGAIN_AFTER:
+                return
+        except ValueError:
+            pass
+        _dispute_told(key, now)
+        who = f"**{name or 'A client'}**" + (f" ({email})" if email else "")
+        amount = f" for {found.amount}" if getattr(found, "amount", "") else ""
+        link = f"\n[The dispute notice]({where})" if where else ""
+        dm = (f"Hi Nicole - {who} just disputed a payment{amount}. Please **pause all their leads** on the hub."
+              f"{link}\n-# From Ryte. Kharyl is being asked to remove them from Discord.")
+        told = False
+        try:
+            nicole = bot.get_user(DISPUTE_PAUSE_DM_ID) or await bot.fetch_user(DISPUTE_PAUSE_DM_ID)
+            await nicole.send(dm)
+            told = True
+        except Exception:
+            log.warning("Couldn't DM Nicole about a dispute", exc_info=True)
+        ping = _unmarked_ping(bot.config)
+        await responder.send(
+            f"<@{DISPUTE_KICK_TAG_ID}> please kick {who} from Discord - they disputed a payment{amount}.\n"
+            + ("-# Nicole has been messaged privately to pause their leads." if told else
+               (f"{ping} " if ping else "") + "⚠ I couldn't message Nicole privately, so their leads aren't "
+               "paused yet - please tell her."))
+    except Exception:
+        log.exception("Couldn't pass that dispute on to Nicole and Kharyl")
 
 
 async def _blacklist_on_dispute(responder, config: Config, found) -> list[str]:
