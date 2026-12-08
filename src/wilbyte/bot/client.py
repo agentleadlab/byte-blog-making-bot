@@ -306,6 +306,10 @@ class WilByteBot(discord.Client):
             self.loop.create_task(_site_code_once(self.config))
         if self.updater_task is None or self.updater_task.done():
             self.updater_task = self.loop.create_task(updater_loop(self))
+        # A hello in The Goat & The Best, asked for once - said once, ever.
+        if not getattr(self, "hello_sent", False):
+            self.hello_sent = True
+            self.loop.create_task(_say_hello_once(self))
         # Videos announced before YouTube had finished captioning them. Also
         # safe every start: the list is on disk, so a restart mid-wait picks
         # up where it left off.
@@ -18723,6 +18727,63 @@ async def _hub_fields(responder: Responder, config: Config, who: str) -> None:
                              + "\n".join(hub.fields_of(one)))
     if len(found) > 3:
         await responder.send(f"-# and {len(found) - 3} more with that name.")
+
+
+#: "have ryte say hi to me on our server the goat and the best" - said once.
+#: The marker on disk keeps every later restart quiet.
+HELLO_TEXT = "👋 Hi from RYTE! Shoutout to The Goat & The Best 🐐"
+HELLO_MARKER = "said-hello-goat"
+
+
+def _hello_channel(bot: "WilByteBot"):
+    """Where the hello goes: #general in The Goat & The Best if there is one,
+    else its announcements copy, else the first channel RYTE may write in.
+    Never Rook's or Gabi's channels."""
+    for guild in getattr(bot, "guilds", None) or []:
+        if not _talk_guild(guild, bot.config):
+            continue
+        me = getattr(guild, "me", None)
+
+        def can_write(channel) -> bool:
+            if me is None:
+                return True
+            try:
+                return channel.permissions_for(me).send_messages
+            except Exception:
+                return False
+
+        channels = [c for c in (getattr(guild, "text_channels", None) or [])
+                    if can_write(c)
+                    and not any(other in _plain_letters(c.name) for other in OTHER_BOTS)]
+        for channel in channels:
+            if _plain_letters(channel.name) == "general":
+                return channel
+        for channel in channels:
+            if mirror.ANNOUNCE_INTO and channel.id == mirror.ANNOUNCE_INTO:
+                return channel
+        system = getattr(guild, "system_channel", None)
+        if system is not None and system in channels:
+            return system
+        if channels:
+            return channels[0]
+    return None
+
+
+async def _say_hello_once(bot: "WilByteBot") -> None:
+    marker = _state_dir() / HELLO_MARKER
+    if marker.exists():
+        return
+    try:
+        channel = _hello_channel(bot)
+        if channel is None:
+            log.warning("No channel in The Goat & The Best to say hello in")
+            return
+        await channel.send(HELLO_TEXT)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(datetime.now(timezone.utc).isoformat())
+        log.info("Said hello in #%s", getattr(channel, "name", "?"))
+    except Exception:
+        log.warning("Couldn't say hello in The Goat & The Best", exc_info=True)
 
 
 async def _site_code_once(config: Config) -> None:
