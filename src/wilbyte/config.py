@@ -242,6 +242,10 @@ class Secrets:
     # team's. Banning somebody and deleting their channel both happen there,
     # and naming it here means neither can happen anywhere else by mistake.
     discord_clients_guild_id: str | None = None
+    # "notify me when an agent leaves the clients server": said in The Goat &
+    # The Best's announcements, tagging this person (else the notify contact).
+    discord_left_channel_id: str | None = None
+    discord_left_tag_user_id: str | None = None
     # Where a deleted agent's sheet link is collected before their channel
     # goes. The whole link out of the browser bar, gid and all - the tab is
     # resolved from it rather than typed.
@@ -453,6 +457,8 @@ def load_config(path: Path | None = None, *, load_env: bool = True) -> Config:
                 discord_dispute_channel_id=_env("DISCORD_DISPUTE_CHANNEL_ID"),
                 discord_chargeback_channel_id=_env("DISCORD_CHARGEBACK_CHANNEL_ID"),
                 discord_clients_guild_id=_env("DISCORD_CLIENTS_GUILD_ID"),
+                discord_left_channel_id=_env("DISCORD_LEFT_CHANNEL_ID") or "1552802072330772611",
+                discord_left_tag_user_id=_env("DISCORD_LEFT_TAG_USER_ID"),
                 clients_sheet_link=_env("CLIENTS_SHEET_LINK"),
                 payra_api_token=_env("PAYRA_API_TOKEN"),
                 payra_site_id=_env("PAYRA_SITE_ID"),

@@ -481,6 +481,14 @@ class WilByteBot(discord.Client):
         gone, self.payments_gone = getattr(self, "payments_gone", None), None
         await payments_catch_up(self, gone=gone)
 
+    async def on_raw_member_remove(self, payload) -> None:
+        """Somebody left the clients server - or was kicked or banned. Raw,
+        so it is heard even for a member RYTE never had in its cache."""
+        try:
+            await _say_member_left(self, payload)
+        except Exception:
+            log.warning("Couldn't say that somebody left the clients server", exc_info=True)
+
     async def on_raw_reaction_remove(self, payload) -> None:
         """The gavel taken off an order by somebody whose gavel counts: its
         card forgotten, so the next gavel makes a fresh one."""
@@ -18767,6 +18775,58 @@ def _hello_channel(bot: "WilByteBot"):
         if channels:
             return channels[0]
     return None
+
+
+def _left_tagged(config) -> str | None:
+    """Who is tagged when an agent leaves: DISCORD_LEFT_TAG_USER_ID, else the
+    notify contact."""
+    for raw in (getattr(config.secrets, "discord_left_tag_user_id", None),
+                getattr(config.secrets, "discord_notify_user_id", None)):
+        raw = (raw or "").strip()
+        if raw.isdigit():
+            return raw
+    return None
+
+
+def member_left_text(user, member=None, tag: str | None = None) -> str:
+    """"<@you> 👋 **Jane Doe** (@janedoe) left the Agent Lead Lab clients
+    server." - with when they joined, when that is known."""
+    handle = getattr(user, "name", "") or ""
+    shown = getattr(member, "display_name", None) or getattr(user, "global_name", None) or handle or "Somebody"
+    said = (f"<@{tag}> " if tag else "") + f"👋 **{shown}**"
+    if handle and handle != shown:
+        said += f" (@{handle})"
+    said += " left the Agent Lead Lab clients server."
+    joined = getattr(member, "joined_at", None)
+    said += f"\n-# <@{user.id}>"
+    if joined is not None:
+        said += f" · joined {discord.utils.format_dt(joined, 'D')}"
+    return said
+
+
+async def _say_member_left(bot: "WilByteBot", payload) -> None:
+    where = (bot.config.secrets.discord_clients_guild_id or "").strip()
+    if not where.isdigit() or str(payload.guild_id) != where:
+        return
+    user = payload.user
+    if getattr(user, "bot", False):
+        return
+    raw = (getattr(bot.config.secrets, "discord_left_channel_id", "") or "").strip()
+    channel = bot.get_channel(int(raw)) if raw.isdigit() else None
+    if channel is None:
+        log.warning("%s left the clients server, but channel %s isn't one I can see",
+                    getattr(user, "name", "?"), raw or "(unset)")
+        return
+    tag = _left_tagged(bot.config)
+    member = user if isinstance(user, discord.Member) else None
+    # Only the person being told is pinged - never the one who left.
+    await channel.send(
+        member_left_text(user, member, tag),
+        allowed_mentions=discord.AllowedMentions(
+            everyone=False, roles=False,
+            users=[discord.Object(int(tag))] if tag else False),
+    )
+    log.info("Said %s left the clients server", getattr(user, "name", "?"))
 
 
 async def _say_hello_once(bot: "WilByteBot") -> None:
