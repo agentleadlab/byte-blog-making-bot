@@ -16,6 +16,24 @@ One bot, several jobs. The names are how the team refers to them:
 More will follow. They are capabilities of the same bot and the same Discord
 account, not separate installs - one `.env`, one process, one restart.
 
+## Changing Ryte from any Claude session
+
+The Mac runs Ryte from the branch **`claude/wil-byte-blog-workflow-4j9top`** and restarts by itself when
+that branch gets new commits. Landing a change on that branch is the deploy.
+
+From any Claude session on any account that's connected to this repo:
+
+1. Make the change on the session's own branch and push it.
+2. Open a pull request **into `claude/wil-byte-blog-workflow-4j9top`**.
+3. GitHub (`.github/workflows/ryte-ship.yml`) runs Ryte's tests. When they pass it merges the pull request
+   by itself, and the Mac picks it up within minutes. When they fail, nothing merges and the pull request
+   says why.
+
+Drafts aren't merged, so open one as a draft to have it tested only. One session at a time on a given part
+of Ryte: two pull requests changing the same lines can't both merge.
+
+Never give a session Ryte's (or any bot's) Discord token. Code changes don't need it.
+
 ## Starting and stopping
 
 Double-click **Start RYTE** on the Desktop. It kills any copy already running
