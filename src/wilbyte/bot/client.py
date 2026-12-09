@@ -2491,7 +2491,7 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                 return
 
             if request.action == "agentsheet":
-                await _send_sheet(responder, config, request.brief or "")
+                await _send_sheet(responder, config, request.brief or "", bot=bot)
                 return
 
             if request.action == "testimonial":
@@ -3513,8 +3513,9 @@ def _aged_sheets_for(said: str) -> list[str]:
     return found[:8]
 
 
-async def _send_sheet(responder: Responder, config: Config, said: str) -> None:
-    """Answer "sheet for Faith" with the Google Sheet off her card."""
+async def _send_sheet(responder: Responder, config: Config, said: str, *, bot=None) -> None:
+    """Answer "sheet for Faith" with the Google Sheet off her card - or, with
+    no card for her, out of her own channel in the clients server."""
     if re.search(r"\baged\b", said or "", re.IGNORECASE):
         aged = _aged_sheets_for(said)
         if aged:
@@ -3525,6 +3526,16 @@ async def _send_sheet(responder: Responder, config: Config, said: str) -> None:
     except PIPELINE_ERRORS as exc:
         await responder.send(embed=embeds.error(f"Couldn't read the board\n{exc}"))
         return
+
+    # No card is not no sheet. "@Ryte Luke Gowan Sheet" got "I can't find a
+    # New Agent card" while every lead in his channel ends "Check it here:"
+    # and the link - the same lesson Artur Rushiti taught the clear-out.
+    if bot is not None and problems:
+        problems = [await _sheet_from_channel(bot, config, one) or one for one in problems]
+        channel_found = [one for one in problems if one.startswith("📄")]
+        if channel_found and not found:
+            await responder.send("\n".join(problems))
+            return
 
     if problems and not found:
         await responder.send("\n".join(problems))
@@ -3538,6 +3549,35 @@ async def _send_sheet(responder: Responder, config: Config, said: str) -> None:
         + "\n".join(f"• {_said_sheet(one)}" for one in found[:12])
         + (f"\n…and {len(found) - 12} more." if len(found) > 12 else "") + also
     )
+
+
+_NO_CARD_FOR = re.compile(r"I can't find a New Agent card for “(?P<who>[^”]+)”")
+
+
+async def _sheet_from_channel(bot, config: Config, problem: str) -> str:
+    """For "I can't find a New Agent card for “Luke Gowan”": their channel in
+    the clients server, and the newest sheet link said in it. "" when there's
+    no channel, or no link in it - the problem then stands as it was."""
+    from .. import clearout
+
+    asked = _NO_CARD_FOR.search(problem or "")
+    guild = _clients_guild(bot, config)
+    if not asked or guild is None:
+        return ""
+    name = asked.group("who")
+    channels = [
+        clearout.Channel(channel_id=str(one.id), name=str(one.name),
+                         category=str(getattr(one.category, "name", "") or ""))
+        for one in guild.text_channels
+    ]
+    hits = [one for one in clearout.channels_for(name, channels) if not clearout.off_limits(one)]
+    found = []
+    for hit in hits[:3]:
+        messages, _ = await _last_said(guild.get_channel(int(hit.channel_id)))
+        link = clearout.sheet_in(messages)
+        if link:
+            found.append(f"📄 **{name}** — no card on the board, but <#{hit.channel_id}> has their sheet: {link}")
+    return "\n".join(found)
 
 
 def _said_launch(one: dict, today) -> str:
