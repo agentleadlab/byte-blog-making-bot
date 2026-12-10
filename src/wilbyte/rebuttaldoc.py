@@ -3,7 +3,8 @@
 One file, three sections:
 
     1  portrait   the argument - title, metadata, summary, numbered sections,
-                  elements table, conclusion, exhibit list, signature
+                  elements table, conclusion, exhibit list. No signature:
+                  "no signer" (10 Dec 2026)
     2  portrait   exhibits that fit upright - invoices, contracts, payment
                   panels, phone screenshots
     3  landscape  the wide exhibits - the Google Sheets lead files, which are
@@ -28,7 +29,6 @@ from __future__ import annotations
 
 import io
 import re
-from datetime import date
 from pathlib import Path
 
 from . import rebuttal
@@ -165,7 +165,6 @@ def build(
     groups = rebuttal.exhibit_groups(exhibits)
     if groups:
         _exhibit_list(doc, groups)
-    _signature(doc, dispute)
 
     # Sections 2 and 3: the evidence, upright then sideways.
     upright = [one for one in groups if one[2][0].kind not in WIDE]
@@ -622,13 +621,6 @@ def _exhibit_list(doc, groups) -> None:
         where = " (landscape, at the back)" if group[0].kind in WIDE else ""
         rows.append([f"Exhibit {letter}", f"**{what}**{where}" + (f"\n{about}" if about else "")])
     _table(doc, ["Exhibit", "Description"], rows, EXHIBIT_LIST)
-
-
-def _signature(doc, dispute) -> None:
-    """Kept together, so "Submitted by:" never sits alone at the foot of a page."""
-    _ink(_para(doc, before=18, after=2, keep_next=True).add_run("Submitted by:"), bold=True)
-    _ink(_para(doc, after=0, keep_next=True).add_run(dispute.dba.title() if dispute.dba.isupper() else dispute.dba))
-    _ink(_para(doc, after=0).add_run(f"{date.today():%B} {date.today().day}, {date.today().year}"), colour=SUB)
 
 
 # ------------------------------------------------------------ sections 2 & 3

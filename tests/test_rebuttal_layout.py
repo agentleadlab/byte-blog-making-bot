@@ -126,13 +126,13 @@ def test_elements_quote_and_markup(tmp_path):
     assert "{{" not in said.text and "[[" not in said.text
 
 
-def test_exhibits_start_clean_and_the_signature_stays_together(tmp_path):
+def test_exhibits_start_clean_and_nobody_signs(tmp_path):
     made, _ = _built(tmp_path)
     heads = [p for p in made.paragraphs if p.text.startswith("Exhibit ") and " — " in p.text]
     # A in section 2 doesn't break (first there), B does; C is first in section 3.
     assert [bool(p.paragraph_format.page_break_before) for p in heads] == [False, True, False]
-    signed = next(p for p in made.paragraphs if p.text == "Submitted by:")
-    assert signed.paragraph_format.keep_with_next
+    # "no signer".
+    assert not any("Submitted by" in p.text for p in made.paragraphs)
     assert any(p.text == "Exhibits" for p in made.paragraphs)
 
 
