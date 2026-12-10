@@ -1141,6 +1141,50 @@ def on_the_tracker(one: "Dispute", tabs: dict) -> str:
     return ""
 
 
+def column_of(headings, field: str) -> int | None:
+    """Which of the headings is `field` ("arn", "closer", ...) - by the same
+    patterns a new row is laid out with. "Closer" never counts as anything
+    else."""
+    pattern = dict(TRACKS)[field]
+    closer = dict(TRACKS)["closer"]
+    for at, one in enumerate(headings or []):
+        said = " ".join(str(one or "").split()).casefold()
+        if field != "closer" and re.search(closer, said, re.IGNORECASE):
+            continue
+        if said and re.search(pattern, said, re.IGNORECASE):
+            return at
+    return None
+
+
+def arns_for_tracker(notices: list, rows: list, *, name_at: int, amount_at: int | None,
+                     arn_at: int | None) -> list[tuple[int, str, str]]:
+    """[(row number, ARN, who)] for the tracker rows with no ARN yet, each off
+    the dispute notice with the same whole name and the same amount. Each
+    notice's ARN goes on one row only; a row two notices fit equally well
+    takes the first, oldest."""
+    used, out = set(), []
+
+    def cell(row, at):
+        return " ".join(str(row[at]).split()) if at is not None and at < len(row) else ""
+
+    for number, row in enumerate(rows[1:], start=2):
+        name = cell(row, name_at).casefold()
+        if not name or cell(row, arn_at):
+            continue
+        cents = _cents(cell(row, amount_at))
+        for one in notices:
+            if not one.arn or one.arn in used:
+                continue
+            if " ".join(one.customer_name.split()).casefold() != name:
+                continue
+            if cents is not None and _cents(one.amount) != cents:
+                continue
+            used.add(one.arn)
+            out.append((number, one.arn, f"{cell(row, name_at)} — {cell(row, amount_at) or '?'}"))
+            break
+    return out
+
+
 def notices_untracked(notices: list, tabs: dict) -> list:
     """[(Dispute, posted date)] off the dispute channel's notices - each
     dispute once (its ARN, or name + amount + transaction date) and only the

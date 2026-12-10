@@ -339,6 +339,29 @@ class SheetsClient:
         found = (made.get("properties") or {}).get("sheetId")
         return int(found) if found is not None else None
 
+    def insert_column(self, sheet_id: str, tab_id: int, at: int, *, heading_like: int,
+                      body_like: int, rows: int, width: int = 220) -> None:
+        """A new empty column at index `at`, everything from there on moved
+        right - formulas that point at it follow. Not inherited from the
+        column before: that one can carry a dropdown (Status). The heading's
+        look is copied from `heading_like`'s, the cells' from `body_like`'s."""
+        def cells(column, top, bottom):
+            return {"sheetId": int(tab_id), "startRowIndex": top, "endRowIndex": bottom,
+                    "startColumnIndex": column, "endColumnIndex": column + 1}
+
+        self._request("POST", f"/{sheet_id}:batchUpdate", json={"requests": [
+            {"insertDimension": {"range": {"sheetId": int(tab_id), "dimension": "COLUMNS",
+                                           "startIndex": at, "endIndex": at + 1},
+                                 "inheritFromBefore": False}},
+            {"copyPaste": {"source": cells(heading_like, 0, 1), "destination": cells(at, 0, 1),
+                           "pasteType": "PASTE_FORMAT"}},
+            {"copyPaste": {"source": cells(body_like, 1, max(rows, 2)), "destination": cells(at, 1, max(rows, 2)),
+                           "pasteType": "PASTE_FORMAT"}},
+            {"updateDimensionProperties": {"range": {"sheetId": int(tab_id), "dimension": "COLUMNS",
+                                                     "startIndex": at, "endIndex": at + 1},
+                                           "properties": {"pixelSize": width}, "fields": "pixelSize"}},
+        ]})
+
     def clear(self, sheet_id: str, span: str) -> None:
         """Empty the values in a range, leaving its formatting alone.
 

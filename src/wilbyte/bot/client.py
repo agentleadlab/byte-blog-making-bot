@@ -2494,6 +2494,10 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                 await _archive_aged(responder, config)
                 return
 
+            if request.action == "fillarns":
+                await _fill_arns(bot, responder, config)
+                return
+
             if request.action == "fillclosers":
                 await _fill_closers(bot, responder, config)
                 return
@@ -4933,15 +4937,7 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
         await responder.send("⚠ " + "\n⚠ ".join(problems))
         return
 
-    def column(headings, name):
-        """Which column is `name` - "Closer" never counts as anything else."""
-        pattern = dict(rules_doc.TRACKS)[name]
-        for at, one in enumerate(headings):
-            if name != "closer" and jobs.CLOSER_HEADING.search(one):
-                continue
-            if re.search(pattern, " ".join(one.split()).casefold(), re.IGNORECASE):
-                return at
-        return None
+    column = rules_doc.column_of
 
     gaps = []
     for tab, rows in tabs.items():
@@ -4950,7 +4946,7 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
         headings = jobs._the_list_columns([str(cell) for cell in rows[0]])
         at_closer = column(headings, "closer")
         at_name = column(headings, "customer_name")
-        if at_closer is None or at_name is None or at_closer > 25:
+        if at_closer is None or at_name is None:
             continue
         at_amount, at_paid = column(headings, "amount"), column(headings, "transaction_date")
         at_email = column(headings, "customer_email")
@@ -4961,7 +4957,7 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
         for number, row in enumerate(rows[1:], start=2):
             if not cell(row, at_name) or cell(row, at_closer):
                 continue
-            gaps.append((tab, f"{chr(65 + at_closer)}{number}", rules_doc.Dispute(
+            gaps.append((tab, f"{jobs._letter_at(at_closer)}{number}", rules_doc.Dispute(
                 customer_name=cell(row, at_name), customer_email=cell(row, at_email),
                 amount=cell(row, at_amount), transaction_date=cell(row, at_paid))))
     if not gaps:
@@ -5009,6 +5005,113 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
     done, problems = await asyncio.to_thread(jobs.tracker_fill_closers, config, fills)
     await responder.send(f"🧾 **Filled {done} closer(s)** on the tracker."
                          + (("\n⚠ " + "\n⚠ ".join(problems)) if problems else ""))
+
+
+async def _dispute_notices(bot, config: Config) -> tuple[list, str]:
+    """Every dispute notice in the dispute channel, oldest first, as facts.
+    (notices, problem)."""
+    from .. import rebuttal as rules_doc
+
+    where = getattr(config.secrets, "discord_dispute_channel_id", None)
+    channel = bot.get_channel(int(where)) if where and str(where).isdigit() else None
+    if channel is None:
+        return [], "I can't see the dispute channel (DISCORD_DISPUTE_CHANNEL_ID), so there's nothing to read."
+    found = []
+    try:
+        async for one in channel.history(limit=3000, oldest_first=True):
+            said = _all_text(one).strip()
+            if not said:
+                continue
+            facts = rules_doc.read_facts(said)
+            if facts.customer_name and facts.arn:
+                found.append(facts)
+    except Exception as exc:
+        return [], f"Couldn't read the dispute channel: {_readable(exc)}"
+    return found, ""
+
+
+async def _fill_arns(bot, responder: Responder, config: Config) -> None:
+    """`@RYTE fill arns` - "create a new column ARN, and back track the
+    disputes and put the ARN information of all the agents" (10 Dec 2026).
+
+    An ARN column added after the list on every tab that has none - inserted,
+    so the deductions-by-closer summary beside it moves over rather than
+    being written into - and each row's ARN off its notice in the dispute
+    channel: the same whole name, the same amount. Shown first; written on
+    the button, into empty cells only. New rows carry it from then on.
+    """
+    from .. import rebuttal as rules_doc
+
+    await responder.send("Reading the tracker and every dispute notice…")
+    tabs, problems = await asyncio.to_thread(jobs.tracker_everything, config)
+    if problems:
+        await responder.send("⚠ " + "\n⚠ ".join(problems))
+        return
+    notices, trouble = await _dispute_notices(bot, config)
+    if trouble:
+        await responder.send(f"⚠ {trouble}")
+        return
+
+    adds, fills, lines, missing = [], [], [], []
+    for tab, rows in tabs.items():
+        if not rows:
+            continue
+        headings = jobs._the_list_columns([str(cell) for cell in rows[0]])
+        at_name = rules_doc.column_of(headings, "customer_name")
+        if not headings or at_name is None:
+            continue
+        at_arn = rules_doc.column_of(headings, "arn")
+        if at_arn is None:
+            at_arn = len(headings)
+            adds.append((tab, at_arn, "ARN", len(rows) + 50))
+            rows = [list(row[:at_arn]) for row in rows]          # what was beyond the list isn't an ARN
+        at_amount = rules_doc.column_of(headings, "amount")
+        got = rules_doc.arns_for_tracker(notices, rows, name_at=at_name, amount_at=at_amount, arn_at=at_arn)
+        for number, arn, who in got:
+            fills.append((tab, f"{jobs._letter_at(at_arn)}{number}", arn))
+            lines.append(f"• {who} → `{arn}`")
+        have = {number for number, _arn, _who in got}
+        for number, row in enumerate(rows[1:], start=2):
+            named = str(row[at_name]).strip() if at_name < len(row) else ""
+            has = str(row[at_arn]).strip() if at_arn < len(row) else ""
+            if named and not has and number not in have:
+                missing.append(f"{named} ({tab})")
+
+    said = []
+    if adds:
+        said.append("🧾 **Adding an ARN column** (after Status; the summary beside it moves one over) to: "
+                    + ", ".join(f"**{tab}**" for tab, *_ in adds))
+    if fills:
+        said += [f"🧾 **{len(fills)} ARN(s)** from the dispute notices:"] + lines
+    if missing:
+        said.append(f"❔ No notice with an ARN for the same name and amount ({len(missing)}) — fill by hand: "
+                    + ", ".join(missing))
+    if not adds and not fills:
+        await responder.send("\n".join(said) or "🧾 Every row on the tracker already has its ARN.")
+        return
+    text = "\n".join(said)
+    while len(text) > 1900:
+        cut = text.rfind("\n", 0, 1900)
+        await responder.send(text[:cut])
+        text = text[cut + 1:]
+    label = " & ".join(bit for bit in (
+        f"add {len(adds)} column(s)" if adds else "", f"fill {len(fills)} ARN(s)" if fills else "") if bit)
+    view = views.ConfirmView(requester_id=responder.requester_id, timeout=config.discord.approval_timeout_seconds,
+                             label=label[:1].upper() + label[1:], emoji="🧾")
+    await responder.send(text, view=view)
+    await view.wait()
+    if not view.confirmed:
+        return
+    added, problems = (await asyncio.to_thread(jobs.tracker_add_columns, config, adds)) if adds else ([], [])
+    # No ARN written where its column didn't go in - that cell is the summary's.
+    failed = {tab for tab, *_ in adds} - set(added)
+    fills = [one for one in fills if one[0] not in failed]
+    done, more = (await asyncio.to_thread(jobs.tracker_fill_cells, config, fills)) if fills else (0, [])
+    problems += more
+    await responder.send(
+        "🧾 " + ", ".join(bit for bit in (f"Added the ARN column to {len(added)} tab(s)" if adds else "",
+                                          f"filled **{done}** ARN(s)" if fills else "") if bit) + "."
+        + (("\n⚠ " + "\n⚠ ".join(problems)) if problems else ""))
 
 
 async def _closer_for(config: Config, dispute) -> str:

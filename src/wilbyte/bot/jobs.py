@@ -5952,7 +5952,7 @@ def tracker_everything(config: Config) -> tuple[dict, list[str]]:
     try:
         with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as reading:
             titles = [str(one.get("title") or "") for one in reading.tabs(sheet)]
-            got = reading.rows_of(sheet, [f"'{one}'!A1:F2000" for one in titles])
+            got = reading.rows_of(sheet, [f"'{one}'!A1:G2000" for one in titles])
     except Exception as exc:
         return {}, [f"Couldn't read the tracker: {_short(exc, 200)}"]
     return dict(zip(titles, got)), []
@@ -6018,9 +6018,54 @@ def payra_closers(config: Config, disputes: list) -> list[dict]:
     return found
 
 
+def as_text(cell) -> str:
+    """A cell as Sheets should keep it. A 23-digit ARN typed in becomes
+    7.40275E+22 and its last digits are gone; a leading apostrophe keeps it
+    the digits it is."""
+    said = str(cell if cell is not None else "")
+    return "'" + said if re.fullmatch(r"\d{12,}", said.strip()) else said
+
+
+def tracker_add_columns(config: Config, adds: list[tuple[str, int, str, int]]) -> tuple[list[str], list[str]]:
+    """Each (tab, at, heading, rows): a new column at index `at`, after the
+    list, headed `heading`. (the tabs it was added to, problems)."""
+    from .. import gsheets
+
+    sheet = (getattr(config.secrets, "tracker_sheet_id", "") or "").strip()
+    if not sheet:
+        return [], ["No TRACKER_SHEET_ID in .env."]
+    sheet = gsheets.sheet_id_in(sheet) or sheet
+    done, problems = [], []
+    try:
+        with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as writing:
+            ids = {str(one.get("title") or ""): one.get("sheetId") for one in writing.tabs(sheet)}
+            for tab, at, heading, rows in adds:
+                if ids.get(tab) is None:
+                    problems.append(f"No tab called {tab} any more")
+                    continue
+                writing.insert_column(sheet, int(ids[tab]), at, heading_like=max(at - 1, 0),
+                                      body_like=0, rows=rows)
+                writing.put(sheet, f"'{tab}'!{_letter_at(at)}1", [[heading]])
+                done.append(tab)
+    except Exception as exc:
+        problems.append(f"Couldn't add the column: {_short(exc, 200)}")
+    return done, problems
+
+
+def _letter_at(at: int) -> str:
+    """The column at index `at`: 0 -> A, 25 -> Z, 26 -> AA."""
+    letters = ""
+    at += 1
+    while at:
+        at, left = divmod(at - 1, 26)
+        letters = chr(65 + left) + letters
+    return letters
+
+
 def tracker_fill_closers(config: Config, fills: list[tuple[str, str, str]]) -> tuple[int, list[str]]:
-    """Write each (tab, cell, closer) - only where the cell is still empty.
-    (written, problems). A closer somebody typed in the meantime is theirs."""
+    """Write each (tab, cell, value) - only where the cell is still empty.
+    (written, problems). What somebody typed in the meantime is theirs.
+    Closers and ARNs both."""
     from .. import gsheets
 
     sheet = (getattr(config.secrets, "tracker_sheet_id", "") or "").strip()
@@ -6036,7 +6081,7 @@ def tracker_fill_closers(config: Config, fills: list[tuple[str, str, str]]) -> t
                 if any(str(one).strip() for one in (now[0] if now else [])):
                     problems.append(f"{tab} {cell} was filled in meanwhile - left as it is")
                     continue
-                writing.put(sheet, span, [[closer]])
+                writing.put(sheet, span, [[as_text(closer)]])
                 done += 1
     except Exception as exc:
         problems.append(f"Couldn't write to the tracker: {_short(exc, 200)}")
@@ -6064,7 +6109,7 @@ def track_chargeback(config: Config, tab: str, row: list) -> tuple[str, list[str
     try:
         with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as writing:
             where, at = _a_free_row(writing, sheet, tab, len(row))
-            writing.put(sheet, where, [[str(one) for one in row]])
+            writing.put(sheet, where, [[as_text(one) for one in row]])
             # The look of the sheet is the sheet owner's, not Google's.
             tab_id = next(
                 (one.get("sheetId") for one in writing.tabs(sheet)
@@ -17259,3 +17304,6 @@ def tick_update_items(config: Config, *, day=None) -> list[str]:
         path.write_text(json.dumps(sorted(done)))
     return ticked
 
+
+
+tracker_fill_cells = tracker_fill_closers

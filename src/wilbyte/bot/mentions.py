@@ -1333,6 +1333,13 @@ def parse(content: str, *, max_batch: int = 10) -> MentionRequest:
         text, re.IGNORECASE)
     if disputed:
         return MentionRequest(action="blacklistdisputes", brief=(disputed.group("since") or "").strip())
+    # "create a new column ARN, and back track the disputes and put the ARN
+    # information of all the agents".
+    if re.match(r"\s*(?:(?:fill|add|put|backfill|back\s*track|create)\s+(?:in\s+)?(?:the\s+|an?\s+)?(?:new\s+)?"
+                r"arns?(?:\s+column)?\b(?:\s+(?:on|to|in(?:to)?)\s+(?:the\s+)?(?:chargebacks?\s+)?tracker)?"
+                r"|(?:chargebacks?\s+)?tracker\s+arns?)\s*[.?!]*\s*$",
+                text, re.IGNORECASE):
+        return MentionRequest(action="fillarns", brief=text)
     # "can ryte add the closer here on the tracker" - the empty Closer cells,
     # from who made the invoice in Payra.
     if re.match(r"\s*(?:(?:fill|add|put)\s+(?:in\s+)?(?:the\s+)?closers?\b(?:\s+(?:on|to|in(?:to)?)\s+(?:the\s+)?"
@@ -1849,7 +1856,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > @RYTE **how many are going live thursday** — who the board says goes live
 > on a day, with what they bought and whether their card is ticked. Any day:
 > tomorrow, monday, 09/18
-> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL · **fill closers** — the chargeback tracker's empty Closer cells, from who made the invoice in Payra, checked against #sales · **blacklist disputes** — the dispute notices since its last run, on one button (**since 11/1** reads further back)
+> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL · **fill arns** — an ARN column on the chargeback tracker, each row's ARN off its dispute notice · **fill closers** — the chargeback tracker's empty Closer cells, from who made the invoice in Payra, checked against #sales · **blacklist disputes** — the dispute notices since its last run, on one button (**since 11/1** reads further back)
 > after a chargeback. Shows every contact that matches before anything is
 > written, and never tags on a name it only half-matched
 > @RYTE **quiet auto** — just the next 10 quiet channels, the same way as **quiet**. **quiet retry**
