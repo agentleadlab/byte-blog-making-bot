@@ -5958,6 +5958,91 @@ def tracker_everything(config: Config) -> tuple[dict, list[str]]:
     return dict(zip(titles, got)), []
 
 
+#: The tracker's Closer column - "the closer are the one who sent the
+#: invoice or created them".
+CLOSER_HEADING = re.compile(r"^\s*(?:the\s+)?(?:closer|sales\s*rep)s?(?:\s*name)?\s*$", re.IGNORECASE)
+
+
+def payra_closers(config: Config, disputes: list) -> list[dict]:
+    """Who made each disputed invoice in Payra, in order. Each:
+    {"closer", "invoice", "problem"}. Reads only - one GET per invoice.
+
+    The invoice is found in RYTE's copy by the dispute (name or email, the
+    amount and the day); its full record is then asked for by id, because the
+    copy keeps what a reply to an agent needs and not who sent the invoice.
+    """
+    from .. import payraapi
+
+    data = payraapi.load()
+    token = str(getattr(config.secrets, "payra_api_token", "") or "").strip()
+    site = str(getattr(config.secrets, "payra_site_id", "") or "").strip()
+    found, ask = [], []
+    for one in disputes:
+        invoice, sure = payraapi.disputed_invoice(
+            data, name=getattr(one, "customer_name", "") or "", email=getattr(one, "customer_email", "") or "",
+            amount=getattr(one, "amount", "") or "", paid_on=one.paid() if hasattr(one, "paid") else None,
+        )
+        if invoice is None:
+            found.append({"closer": "", "invoice": "", "problem": "no invoice for them in Payra"})
+            continue
+        number = str(invoice.get("number") or "")
+        found.append({"closer": "", "invoice": number,
+                      "problem": "" if sure else "their invoice, but not matched to this amount and date"})
+        ask.append((len(found) - 1, invoice))
+    if not ask:
+        return found
+    if not token or not site:
+        for at, _invoice in ask:
+            found[at]["problem"] = "no PAYRA_API_TOKEN / PAYRA_SITE_ID"
+        return found
+    try:
+        with payraapi.PayraClient(token, site, timeout=60.0) as client:
+            for at, invoice in ask:
+                try:
+                    record = client.one("invoice", invoice["id"]) or (
+                        client.one("invoice", invoice["number"]) if invoice.get("number") else None)
+                except Exception as exc:
+                    found[at]["problem"] = f"Payra: {_short(exc, 80)}"
+                    continue
+                maker = payraapi.made_by(record or {})
+                if maker:
+                    found[at]["closer"] = maker
+                elif record:
+                    found[at]["problem"] = ("Payra's invoice doesn't say who made it - its fields: "
+                                            + ", ".join(payraapi.made_by_fields(record))[:300])
+                else:
+                    found[at]["problem"] = "Payra didn't return the invoice"
+    except Exception as exc:
+        for at, _invoice in ask:
+            found[at]["problem"] = found[at]["problem"] or f"Payra: {_short(exc, 80)}"
+    return found
+
+
+def tracker_fill_closers(config: Config, fills: list[tuple[str, str, str]]) -> tuple[int, list[str]]:
+    """Write each (tab, cell, closer) - only where the cell is still empty.
+    (written, problems). A closer somebody typed in the meantime is theirs."""
+    from .. import gsheets
+
+    sheet = (getattr(config.secrets, "tracker_sheet_id", "") or "").strip()
+    if not sheet:
+        return 0, ["No TRACKER_SHEET_ID in .env."]
+    sheet = gsheets.sheet_id_in(sheet) or sheet
+    done, problems = 0, []
+    try:
+        with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as writing:
+            for tab, cell, closer in fills:
+                span = f"'{tab}'!{cell}"
+                now = writing.rows(sheet, span) or [[]]
+                if any(str(one).strip() for one in (now[0] if now else [])):
+                    problems.append(f"{tab} {cell} was filled in meanwhile - left as it is")
+                    continue
+                writing.put(sheet, span, [[closer]])
+                done += 1
+    except Exception as exc:
+        problems.append(f"Couldn't write to the tracker: {_short(exc, 200)}")
+    return done, problems
+
+
 def track_chargeback(config: Config, tab: str, row: list) -> tuple[str, list[str]]:
     """Write one row into the tracker's list. (where it landed, problems).
 

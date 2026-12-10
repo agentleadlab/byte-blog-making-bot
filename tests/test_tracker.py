@@ -346,8 +346,9 @@ def test_a_recognised_column_counts_even_when_this_dispute_leaves_it_blank():
         ["Name of Disputer", "Amount", "Status", "Date of Transaction", "Closer"]
     )
 
-    assert knows == ["Name of Disputer", "Amount", "Status", "Date of Transaction"]
-    assert leaves == ["Closer"]
+    # "Closer" too, since 10 Dec 2026: who made the invoice in Payra.
+    assert knows == ["Name of Disputer", "Amount", "Status", "Date of Transaction", "Closer"]
+    assert leaves == []
 
 
 def test_an_unnamed_column_is_left_alone_and_named_as_such():

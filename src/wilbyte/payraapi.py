@@ -294,6 +294,57 @@ def invoice_notes(record: dict) -> str:
     return "\n".join(dict.fromkeys(found))[:2000]
 
 
+#: The fields a Payra record could name its maker in - "Invoice created by
+#: Arnold Tarpley" in Payra's history. Not in the docs RYTE could read, so by
+#: what the name sounds like; `made_by_fields` says what was there instead.
+_MAKER_KEYS = re.compile(
+    r"^(?:created_?by|creator|owner|user|sales_?(?:rep|person)|sent_?by|assigned_?to|"
+    r"employee|staff|team_?member|author|issued_?by|added_?by)(?:_?(?:name|user|display(?:_name)?|full_?name))?$",
+    re.IGNORECASE)
+
+
+def _person(value) -> str:
+    """A person's name out of a field: an object with names, or a string
+    that reads as a name (not an id, not an email)."""
+    if isinstance(value, dict):
+        whole = " ".join(str(value.get(key) or "").strip() for key in ("first_name", "last_name")).strip()
+        whole = whole or str(value.get("display_name") or value.get("full_name") or value.get("name") or "")
+        return " ".join(whole.split())
+    if isinstance(value, str):
+        said = " ".join(value.split())
+        if re.fullmatch(r"[A-Za-z][A-Za-z.'’ -]{1,60}", said) and " " in said:
+            return said
+    return ""
+
+
+def made_by(record: dict) -> str:
+    """Who made this invoice in Payra - else who made its customer. ""."""
+    for one in (record or {}, (record or {}).get("customer") or {}):
+        if not isinstance(one, dict):
+            continue
+        for key, value in one.items():
+            if _MAKER_KEYS.match(str(key)):
+                found = _person(value)
+                if found:
+                    return found
+    return ""
+
+
+def made_by_fields(record: dict) -> list[str]:
+    """The field names on a record, for when nothing in it says who made it."""
+    return sorted(str(key) for key in (record or {}))
+
+
+def disputed_invoice(data: dict, *, name: str, email: str = "", amount: str = "",
+                     paid_on=None, card: str = "") -> tuple[dict | None, bool]:
+    """The invoice the disputed charge paid, from the copy. (invoice, sure?)."""
+    found = _matched(data, name=name, email=email, amount=amount, paid_on=paid_on, card=card)
+    if found is None:
+        return None, False
+    _disputed, sure, invoice, _charges, _refunds = found
+    return invoice, sure and invoice is not None
+
+
 def slim_invoice(record: dict) -> dict:
     who = record.get("customer") or {}
     totals = record.get("totals") or {}
@@ -543,18 +594,10 @@ def contacts_for(data: dict, *, name: str, email: str = "") -> tuple[set, set]:
     return emails, phones
 
 
-def for_dispute(data: dict, *, name: str, email: str = "", amount: str = "",
-                paid_on=None, card: str = "") -> tuple[str, bool]:
-    """What Payra holds on a disputed charge. (what it says, certain?).
-
-    The payment that was disputed - matched on the amount and the day, as the
-    acquirer's notice gives them - and the invoice it paid: what it was for,
-    when it was sent to the customer, and the customer on it. Their other
-    payments with it, and any refund, which the rebuttal must not contradict.
-
-    The customer by email or whole name only; the card's last four, when the
-    notice has them, must agree. "" when Payra has nothing on them.
-    """
+def _matched(data: dict, *, name: str, email: str = "", amount: str = "",
+             paid_on=None, card: str = ""):
+    """The disputed charge in Payra: (disputed payment, sure?, its invoice,
+    the other charges, the refunds), or None when Payra has nothing on them."""
     from .clearout import name_match
 
     email = str(email or "").strip().casefold()
@@ -575,7 +618,7 @@ def for_dispute(data: dict, *, name: str, email: str = "", amount: str = "",
     if four:
         payments = [one for one in payments if not one.get("last_4") or one["last_4"] == four]
     if not payments and not invoices:
-        return "", False
+        return None
 
     charges = sorted((one for one in payments if not one.get("refund")),
                      key=lambda one: str(one.get("paid_on") or ""), reverse=True)
@@ -597,6 +640,31 @@ def for_dispute(data: dict, *, name: str, email: str = "", amount: str = "",
     sure = disputed is not None
     disputed = disputed or (charges[0] if charges else None)
 
+    invoice = paid_on_invoice.get(id(disputed), (None, None))[1] if disputed else None
+    invoice = invoice or invoices.get(str((disputed or {}).get("invoice_id") or ""))
+    if invoice is None and disputed and disputed.get("invoice_number"):
+        invoice = next((one for one in invoices.values()
+                        if one.get("number") == disputed["invoice_number"]), None)
+    return disputed, sure, invoice, charges, refunds
+
+
+def for_dispute(data: dict, *, name: str, email: str = "", amount: str = "",
+                paid_on=None, card: str = "") -> tuple[str, bool]:
+    """What Payra holds on a disputed charge. (what it says, certain?).
+
+    The payment that was disputed - matched on the amount and the day, as the
+    acquirer's notice gives them - and the invoice it paid: what it was for,
+    when it was sent to the customer, and the customer on it. Their other
+    payments with it, and any refund, which the rebuttal must not contradict.
+
+    The customer by email or whole name only; the card's last four, when the
+    notice has them, must agree. "" when Payra has nothing on them.
+    """
+    found = _matched(data, name=name, email=email, amount=amount, paid_on=paid_on, card=card)
+    if found is None:
+        return "", False
+    disputed, sure, invoice, charges, refunds = found
+
     lines = ["From Payra, read through its API:"]
     if disputed:
         lines.append(
@@ -610,11 +678,6 @@ def for_dispute(data: dict, *, name: str, email: str = "", amount: str = "",
             + (f" — transaction {disputed['transaction']}" if disputed.get("transaction") else "")
             + (f" — reference {disputed['reference']}" if disputed.get("reference") else "")
         )
-    invoice = paid_on_invoice.get(id(disputed), (None, None))[1] if disputed else None
-    invoice = invoice or invoices.get(str((disputed or {}).get("invoice_id") or ""))
-    if invoice is None and disputed and disputed.get("invoice_number"):
-        invoice = next((one for one in invoices.values()
-                        if one.get("number") == disputed["invoice_number"]), None)
     if invoice:
         lines.append(
             f"Invoice #{invoice.get('number') or '?'}"

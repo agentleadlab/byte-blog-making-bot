@@ -568,6 +568,9 @@ PROOFS = (
 class Gathered:
     """What was found, per proof. Empty means the proof is left out."""
 
+    #: Who made the disputed invoice in Payra - the tracker's Closer.
+    closer: str = ""
+
     contract: str = ""
     invoice: str = ""
     delivery: str = ""
@@ -925,6 +928,8 @@ def aimed_at(one: Dispute) -> str:
 #: wording, so the row is built against the headings that are actually there
 #: rather than against a shape assumed here.
 TRACKS = (
+    # Before the name: "Closer" is nobody's customer.
+    ("closer", r"^\s*(?:the\s+)?(?:closer|sales\s*rep)s?(?:\s*name)?\s*$"),
     ("logged", r"date\s*(?:logged|added|filed|entered)|^date$|log\s*date"),
     ("customer_name", r"customer|client|cardholder|\bname\b|agent"),
     ("customer_email", r"e-?mail"),
@@ -1099,6 +1104,7 @@ def row_for_tracker(headings, one: Dispute, found: "Gathered", *, when,
         "product": found.product,
         "status": status,
         "rebuttal": found.rebuttal_name,
+        "closer": getattr(found, "closer", ""),
     }
     row = []
     for heading in headings:

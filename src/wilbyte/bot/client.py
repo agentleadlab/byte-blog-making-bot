@@ -2494,6 +2494,10 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                 await _archive_aged(responder, config)
                 return
 
+            if request.action == "fillclosers":
+                await _fill_closers(bot, responder, config)
+                return
+
             if request.action == "agentsheet":
                 await _send_sheet(responder, config, request.brief or "", bot=bot)
                 return
@@ -4828,6 +4832,195 @@ async def _rebuttal(responder: Responder, config: Config, message, said: str, *,
     await _offer_the_tracker(responder, config, dispute, found)
 
 
+_WIN_EMAIL = re.compile(r"client\s*e-?mail\s*[:\-]\s*\**\s*(\S+@\S+?)[\s*]*$", re.IGNORECASE | re.MULTILINE)
+_WIN_NAME = re.compile(r"client\s*name\s*[:\-]\s*\**\s*(.+?)[\s*]*$", re.IGNORECASE | re.MULTILINE)
+_TAGGED = re.compile(r"<@!?(\d+)>")
+
+
+def _sales_channel(bot, config: Config):
+    """#sales in the Growth server - where every win is posted with the
+    client's name and email, and the closer tagged. DISCORD_SALES_CHANNEL_ID
+    if set; else the channel called "sales"."""
+    raw = str(getattr(config.secrets, "discord_sales_channel_id", "") or "").strip()
+    if raw.isdigit():
+        return bot.get_channel(int(raw))
+    guilds = [one for one in (getattr(bot, "guilds", None) or []) if _in_setup_guild(bot, one)] \
+        or list(getattr(bot, "guilds", None) or [])
+    for guild in guilds:
+        for channel in getattr(guild, "text_channels", None) or []:
+            if _plain_letters(channel.name) == "sales":
+                return channel
+    return None
+
+
+async def _sales_wins(bot, config: Config, *, most: int = 5000) -> tuple[list[dict], str]:
+    """Every win posted in #sales: [{"email", "name", "tagged": [names], "url"}].
+    (wins, problem)."""
+    channel = _sales_channel(bot, config)
+    if channel is None:
+        return [], "I can't find #sales, so nothing was double-checked (DISCORD_SALES_CHANNEL_ID)."
+    guild = getattr(channel, "guild", None)
+    wins = []
+    try:
+        async for one in channel.history(limit=most):
+            said = _all_text(one)
+            email = _WIN_EMAIL.search(said)
+            name = _WIN_NAME.search(said)
+            if not email and not name:
+                continue
+            tagged = []
+            for person in getattr(one, "mentions", None) or []:
+                tagged += [getattr(person, "display_name", ""), getattr(person, "name", "")]
+            for uid in _TAGGED.findall(said):
+                person = guild.get_member(int(uid)) if guild is not None else None
+                if person is not None:
+                    tagged += [getattr(person, "display_name", ""), getattr(person, "name", "")]
+            wins.append({
+                "email": (email.group(1).strip(" *.,").casefold() if email else ""),
+                "name": " ".join((name.group(1) if name else "").split()).strip("* "),
+                "tagged": [one for one in dict.fromkeys(tagged) if one],
+                "url": getattr(one, "jump_url", ""),
+            })
+    except Exception as exc:
+        return [], f"I couldn't read #sales: {_readable(exc)}"
+    return wins, ""
+
+
+def _same_closer(closer: str, tagged: list[str]) -> bool:
+    """Whether a name tagged on a win is the closer: "Arnold Tarpley" is
+    "Arnold", "arnoldtarpley" or "Arnold T"."""
+    words = [one for one in re.findall(r"[a-z]+", (closer or "").casefold()) if len(one) >= 3]
+    squashed = "".join(re.findall(r"[a-z]+", (closer or "").casefold()))
+    for one in tagged:
+        theirs = re.findall(r"[a-z]+", (one or "").casefold())
+        if squashed and squashed in "".join(theirs):
+            return True
+        if words and words[0] in theirs:
+            return True
+    return False
+
+
+def closer_check(closer: str, client_name: str, client_email: str, wins: list[dict]) -> str:
+    """What #sales says about the closer Payra gave. "" when #sales wasn't read."""
+    from ..clearout import name_match
+
+    email = (client_email or "").strip().casefold()
+    theirs = [one for one in wins
+              if (email and one["email"] == email) or name_match(client_name, one["name"]) >= 2]
+    if not theirs:
+        return "no win for them in #sales"
+    tagged = [name for one in theirs for name in one["tagged"]]
+    if not tagged:
+        return "their win in #sales tags nobody"
+    if _same_closer(closer, tagged):
+        return "✅ #sales agrees"
+    return f"⚠ #sales tagged **{', '.join(tagged[:2])}**"
+
+
+async def _fill_closers(bot, responder: Responder, config: Config) -> None:
+    """`@RYTE fill closers` - the tracker's empty Closer cells, from Payra.
+
+    "the closer are the one who sent the invoice or created them" - Payra's
+    "Invoice created by Arnold Tarpley" - "and checking [#sales] for double
+    check that they actually came from them". Shown first, each with what
+    #sales says; written only on the button, and only into cells still empty.
+    """
+    from .. import rebuttal as rules_doc
+
+    await responder.send("Reading the tracker, Payra and #sales…")
+    tabs, problems = await asyncio.to_thread(jobs.tracker_everything, config)
+    if problems:
+        await responder.send("⚠ " + "\n⚠ ".join(problems))
+        return
+
+    def column(headings, name):
+        """Which column is `name` - "Closer" never counts as anything else."""
+        pattern = dict(rules_doc.TRACKS)[name]
+        for at, one in enumerate(headings):
+            if name != "closer" and jobs.CLOSER_HEADING.search(one):
+                continue
+            if re.search(pattern, " ".join(one.split()).casefold(), re.IGNORECASE):
+                return at
+        return None
+
+    gaps = []
+    for tab, rows in tabs.items():
+        if not rows:
+            continue
+        headings = jobs._the_list_columns([str(cell) for cell in rows[0]])
+        at_closer = column(headings, "closer")
+        at_name = column(headings, "customer_name")
+        if at_closer is None or at_name is None or at_closer > 25:
+            continue
+        at_amount, at_paid = column(headings, "amount"), column(headings, "transaction_date")
+        at_email = column(headings, "customer_email")
+
+        def cell(row, at):
+            return str(row[at]).strip() if at is not None and at < len(row) else ""
+
+        for number, row in enumerate(rows[1:], start=2):
+            if not cell(row, at_name) or cell(row, at_closer):
+                continue
+            gaps.append((tab, f"{chr(65 + at_closer)}{number}", rules_doc.Dispute(
+                customer_name=cell(row, at_name), customer_email=cell(row, at_email),
+                amount=cell(row, at_amount), transaction_date=cell(row, at_paid))))
+    if not gaps:
+        await responder.send("🧾 Every row on the tracker already has a closer.")
+        return
+
+    found = await asyncio.to_thread(jobs.payra_closers, config, [one for _t, _c, one in gaps])
+    wins, trouble = await _sales_wins(bot, config)
+    fills, lines, unknown = [], [], []
+    for (tab, where, one), got in zip(gaps, found):
+        who = f"{one.customer_name} — {one.amount or '?'}"
+        if not got["closer"]:
+            unknown.append(f"• {who} ({tab}) — {got['problem'] or 'Payra did not say'}")
+            continue
+        check = closer_check(got["closer"], one.customer_name, one.customer_email, wins) if not trouble else ""
+        note = "; ".join(bit for bit in (check, got["problem"]) if bit)
+        lines.append(f"• {who} → **{got['closer']}**"
+                     + (f" (INV {got['invoice']})" if got["invoice"] else "")
+                     + (f" — {note}" if note else ""))
+        fills.append((tab, where, got["closer"]))
+
+    said = [f"🧾 **{len(gaps)} row(s) on the tracker have no closer.**"]
+    if lines:
+        said += [f"From who made the invoice in Payra ({len(lines)}):"] + lines
+    if unknown:
+        said += [f"❔ Can't tell from Payra ({len(unknown)}) — fill these by hand:"] + unknown
+    if trouble:
+        said.append(f"⚠ {trouble}")
+    if any("⚠ #sales" in one for one in lines):
+        said.append("-# ⚠ means #sales tagged someone else on that win — check it before pressing.")
+    text = "\n".join(said)
+    while len(text) > 1900:
+        cut = text.rfind("\n", 0, 1900)
+        await responder.send(text[:cut])
+        text = text[cut + 1:]
+    if not fills:
+        await responder.send(text)
+        return
+    view = views.ConfirmView(requester_id=responder.requester_id, timeout=config.discord.approval_timeout_seconds,
+                             label=f"Fill {len(fills)} closer(s)", emoji="🧾")
+    await responder.send(text, view=view)
+    await view.wait()
+    if not view.confirmed:
+        return
+    done, problems = await asyncio.to_thread(jobs.tracker_fill_closers, config, fills)
+    await responder.send(f"🧾 **Filled {done} closer(s)** on the tracker."
+                         + (("\n⚠ " + "\n⚠ ".join(problems)) if problems else ""))
+
+
+async def _closer_for(config: Config, dispute) -> str:
+    """Who made the disputed invoice in Payra, for a new tracker row. ""."""
+    try:
+        got = await asyncio.to_thread(jobs.payra_closers, config, [dispute])
+    except Exception:
+        log.warning("Couldn't ask Payra who made the invoice", exc_info=True)
+        return ""
+    return got[0]["closer"] if got else ""
+
+
 async def _backfill_tracker(bot, responder: Responder, config: Config, since_said: str = "") -> None:
     """`@RYTE backfill tracker` - every dispute in the dispute channel that's
     on no tab of the chargeback tracker yet, each in its own month's tab,
@@ -4879,6 +5072,16 @@ async def _backfill_tracker(bot, responder: Responder, config: Config, since_sai
             continue
         row = rules_doc.row_for_tracker(headings, one, rules_doc.Gathered(), when=day)
         planned.append((tab, headings, row, one, day))
+
+    # The Closer too, off who made the invoice in Payra.
+    if planned:
+        closers = await asyncio.to_thread(jobs.payra_closers, config, [one for _t, _h, _r, one, _d in planned])
+        redone = []
+        for (tab, headings, row, one, day), got in zip(planned, closers):
+            if got["closer"]:
+                row = rules_doc.row_for_tracker(headings, one, rules_doc.Gathered(closer=got["closer"]), when=day)
+            redone.append((tab, headings, row, one, day))
+        planned = redone
 
     if not planned:
         await responder.send("🧾 **The tracker is up to date** - every dispute in the channel is on it."
@@ -4968,6 +5171,8 @@ async def _offer_the_tracker(
         )
         return
 
+    if not getattr(found, "closer", "") and any(jobs.CLOSER_HEADING.search(one) for one in headings):
+        found.closer = await _closer_for(config, dispute)
     row = rules_doc.row_for_tracker(
         headings, dispute, found, when=_today(config),
     )
