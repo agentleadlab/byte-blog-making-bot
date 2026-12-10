@@ -47,6 +47,10 @@ def _said_nothing_yet(tmp_path, monkeypatch):
     monkeypatch.setattr(_client, "DISPUTE_TELL_TEAM", False)
     monkeypatch.setattr(_client, "_TOLD_PATH", tmp_path / "disputes-told.json")
     monkeypatch.setattr(_client, "_BUILT_PATH", tmp_path / "rebuttals-built.json")
+    # Update notices: off in tests, which switch them on, and never the real marker.
+    monkeypatch.setattr(_client, "UPDATE_NOTICES", False)
+    monkeypatch.setattr(_client, "_ANNOUNCED_PATH", tmp_path / "announced-version")
+    monkeypatch.setattr(_client, "_TROUBLE_PATH", tmp_path / "update-trouble")
     from wilbyte import rookwatch as _rookwatch
     monkeypatch.setattr(_rookwatch, "PATH", tmp_path / "rook-checks.json")
     from wilbyte import saleprices as _saleprices

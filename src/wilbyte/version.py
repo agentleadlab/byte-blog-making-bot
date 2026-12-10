@@ -49,6 +49,51 @@ def update_waiting() -> str:
     return _git("log", "-1", "--format=%h %s", f"origin/{branch}")
 
 
+def head_sha() -> str:
+    """The full commit this checkout is on, or ""."""
+    return _git("rev-parse", "HEAD")
+
+
+def changes_between(old: str, new: str = "HEAD", *, most: int = 200) -> list[dict] | None:
+    """The commits from `old` to `new`, oldest first: [{short, subject, session}].
+    Merge commits are left out - each change underneath is listed on its own.
+    None when `old` isn't in this checkout's history (a rewritten branch)."""
+    try:
+        known = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{old}^{{commit}}"],
+                               capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        known = False
+    if not old or not known:
+        return None
+    raw = _git("log", "--no-merges", "--reverse", f"-{most}", "--format=%h%x1f%s%x1f%b%x1e", f"{old}..{new}")
+    out = []
+    for one in raw.split("\x1e"):
+        parts = one.strip().split("\x1f")
+        if len(parts) < 2 or not parts[0]:
+            continue
+        body = parts[2] if len(parts) > 2 else ""
+        import re
+
+        session = re.search(r"https://claude\.ai/code/session_[A-Za-z0-9]+", body)
+        out.append({"short": parts[0], "subject": parts[1].strip(), "session": session.group(0) if session else ""})
+    return out
+
+
+def stuck() -> str:
+    """Why there's newer code on GitHub this copy won't take by itself, or "".
+    `update_waiting` says nothing when this checkout has commits of its own -
+    which is right, it mustn't pull over someone's work - but then nobody knew."""
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD")
+    if not branch or branch == "HEAD":
+        return ""
+    behind = _git("rev-list", "--count", f"HEAD..origin/{branch}")
+    ahead = _git("rev-list", "--count", f"origin/{branch}..HEAD")
+    if behind.isdigit() and int(behind) > 0 and ahead.isdigit() and int(ahead) > 0:
+        return (f"there are {behind} new change(s) on GitHub, but my copy on the Mac has {ahead} change(s) of its "
+                f"own that aren't on GitHub, so I won't pull over them")
+    return ""
+
+
 def _icloud_copies() -> list:
     """iCloud's "<name> 2" copies inside .git, removed - the folder on a
     synced Desktop made "refs/heads/<branch> 2", and every fetch failed on it.

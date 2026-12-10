@@ -405,6 +405,10 @@ class WilByteBot(discord.Client):
             # The down alarm: say how long RYTE was gone, then check in
             # every five minutes for as long as it's up.
             _also_running(self.loop.create_task(alive_loop(self)))
+            # "can you make it that way that ryte message me in announcement ...
+            # on what had happened and what changes were applied" - said once
+            # it's running the new code.
+            _also_running(self.loop.create_task(announce_update(self)))
             # The sale's prices on at 1 AM Tuesday and back at 11:59 PM Friday.
             _also_running(self.loop.create_task(sale_loop(self)))
             # The hub's fulfilled orders against the agents' sheets - only
@@ -2820,10 +2824,14 @@ async def updater_loop(bot: "WilByteBot") -> None:
         await asyncio.sleep(UPDATE_CHECK_SECONDS)
         try:
             waiting = await asyncio.to_thread(version.update_waiting)
-        except Exception:
+        except Exception as exc:
             log.exception("Update check failed; trying again later")
+            await _update_trouble(bot, f"I couldn't check GitHub for updates: {exc}")
             continue
         if not waiting:
+            why = await asyncio.to_thread(version.stuck)
+            if why:
+                await _update_trouble(bot, why)
             continue
 
         if bot.run_lock.locked() or _clearing_out():
@@ -2836,6 +2844,108 @@ async def updater_loop(bot: "WilByteBot") -> None:
         log.info("Restarting onto %s", waiting)
         await bot.close()
         os._exit(RESTART_EXIT_CODE)
+
+
+#: Ryte's update notices in #announcements. False: none.
+UPDATE_NOTICES = True
+_ANNOUNCED_PATH = _state_dir() / "announced-version"
+_TROUBLE_PATH = _state_dir() / "update-trouble"
+#: The same update trouble isn't said again inside this long.
+UPDATE_TROUBLE_AGAIN = timedelta(hours=6)
+
+
+def _updates_channel(bot):
+    """Ryte's #announcements in The Goat & The Best - the one in Ryte's own
+    category, never Gabi's. Nowhere else: "why is it sending the updates here
+    again" was about a work channel."""
+    if mirror.ANNOUNCE_INTO:
+        channel = bot.get_channel(int(mirror.ANNOUNCE_INTO))
+        if channel is not None:
+            return channel
+    for guild in getattr(bot, "guilds", None) or []:
+        if not _talk_guild(guild, bot.config):
+            continue
+        for channel in getattr(guild, "text_channels", None) or []:
+            category = getattr(channel, "category", None)
+            if "announcement" in _plain_letters(getattr(channel, "name", "")) \
+                    and "ryte" in _plain_letters(getattr(category, "name", "")):
+                return channel
+    return None
+
+
+def update_notice(old: str, new: str, changes, *, when: str, ping: str = "") -> str:
+    """What #announcements says after Ryte restarts onto new code."""
+    short = new[:7]
+    if not old:
+        return ("🔄 **Ryte update notices are on.** From now on I'll post here each time I restart onto new code, "
+                f"with what changed.\n-# Running `{short}` since {when}.")
+    head = (f"{ping} " if ping else "") + f"🔄 **Ryte updated** - now running `{short}` ({when})"
+    if changes is None:
+        return head + "\nThe branch was rewritten, so I can't list exactly what changed.\n-# Applied on the Mac. Live now."
+    if not changes:
+        return head + "\n-# Applied on the Mac. Live now."
+    lines = []
+    for n, one in enumerate(changes[:12], 1):
+        lines.append(f"{n}. {one['subject'][:180]}" + (f" ([session](<{one['session']}>))" if one.get("session") else ""))
+    if len(changes) > 12:
+        lines.append(f"…and {len(changes) - 12} more")
+    return (head + "\n**What changed:**\n" + "\n".join(lines)
+            + "\n-# Applied on the Mac and restarted. Live now.")[:1990]
+
+
+async def announce_update(bot) -> None:
+    """Once Ryte is running new code: what changed, in #announcements. The
+    first time it only says the notices are on."""
+    if not UPDATE_NOTICES:
+        return
+    try:
+        new = await asyncio.to_thread(version.head_sha)
+        if not new:
+            return
+        try:
+            old = _ANNOUNCED_PATH.read_text(encoding="utf-8").strip()
+        except OSError:
+            old = ""
+        if old == new:
+            return
+        channel = _updates_channel(bot)
+        if channel is None:
+            log.warning("New code is running, but there's no #announcements to say so in")
+            return
+        changes = await asyncio.to_thread(version.changes_between, old, new) if old else []
+        zone = ZoneInfo(bot.config.schedule.timezone)
+        when = datetime.now(zone).strftime("%b %-d, %-I:%M %p ") + datetime.now(zone).strftime("%Z")
+        await channel.send(update_notice(old, new, changes, when=when, ping=_unmarked_ping(bot.config)))
+        _ANNOUNCED_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _ANNOUNCED_PATH.write_text(new, encoding="utf-8")
+    except Exception:
+        log.warning("Couldn't announce the update", exc_info=True)
+
+
+async def _update_trouble(bot, why: str) -> None:
+    """New code Ryte can't take by itself, said in #announcements - once per
+    reason every few hours, so another session can see its change isn't live."""
+    if not UPDATE_NOTICES:
+        return
+    try:
+        now = datetime.now(timezone.utc)
+        try:
+            last = json.loads(_TROUBLE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = {}
+        if last.get("why") == why and now - datetime.fromisoformat(last.get("at", "2000-01-01T00:00:00+00:00")) \
+                < UPDATE_TROUBLE_AGAIN:
+            return
+        channel = _updates_channel(bot)
+        if channel is None:
+            return
+        ping = _unmarked_ping(bot.config)
+        await channel.send((f"{ping} " if ping else "") + f"⚠ **Ryte isn't updating:** {why}.\n"
+                           "-# New changes won't be live until this is sorted on the Mac.")
+        _TROUBLE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _TROUBLE_PATH.write_text(json.dumps({"why": why, "at": now.isoformat()}), encoding="utf-8")
+    except Exception:
+        log.warning("Couldn't say the update trouble", exc_info=True)
 
 
 async def _restore_state(bot: "WilByteBot", responder: Responder, config: Config, message) -> None:
