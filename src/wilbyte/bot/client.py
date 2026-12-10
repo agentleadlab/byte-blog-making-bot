@@ -4838,7 +4838,6 @@ async def _rebuttal(responder: Responder, config: Config, message, said: str, *,
 
 _WIN_EMAIL = re.compile(r"client\s*e-?mail\s*[:\-]\s*\**\s*(\S+@\S+?)[\s*]*$", re.IGNORECASE | re.MULTILINE)
 _WIN_NAME = re.compile(r"client\s*name\s*[:\-]\s*\**\s*(.+?)[\s*]*$", re.IGNORECASE | re.MULTILINE)
-_TAGGED = re.compile(r"<@!?(\d+)>")
 
 
 def _sales_channel(bot, config: Config):
@@ -5007,7 +5006,7 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
                          + (("\n⚠ " + "\n⚠ ".join(problems)) if problems else ""))
 
 
-async def _dispute_notices(bot, config: Config) -> tuple[list, str]:
+async def _arn_notices(bot, config: Config) -> tuple[list, str]:
     """Every dispute notice in the dispute channel, oldest first, as facts.
     (notices, problem)."""
     from .. import rebuttal as rules_doc
@@ -5047,7 +5046,7 @@ async def _fill_arns(bot, responder: Responder, config: Config) -> None:
     if problems:
         await responder.send("⚠ " + "\n⚠ ".join(problems))
         return
-    notices, trouble = await _dispute_notices(bot, config)
+    notices, trouble = await _arn_notices(bot, config)
     if trouble:
         await responder.send(f"⚠ {trouble}")
         return

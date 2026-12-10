@@ -80,7 +80,7 @@ def _run(monkeypatch, *, press=True):
     async def notices(bot, config):
         return NOTICES, ""
 
-    monkeypatch.setattr(client, "_dispute_notices", notices)
+    monkeypatch.setattr(client, "_arn_notices", notices)
     columns, cells = [], []
     monkeypatch.setattr(jobs, "tracker_add_columns", lambda config, adds: (columns.extend(adds) or [t for t, *_ in adds], []))
     monkeypatch.setattr(jobs, "tracker_fill_cells", lambda config, fills: (cells.extend(fills) or len(fills), []))
@@ -109,3 +109,12 @@ def test_backtracking_adds_the_column_and_every_arn(monkeypatch):
 def test_nothing_changes_without_the_button(monkeypatch):
     _said, columns, cells = _run(monkeypatch, press=False)
     assert columns == [] and cells == []
+
+
+def test_the_rebuttals_notice_reader_is_not_replaced():
+    """The ARN reader once shadowed the rebuttal's own `_dispute_notices`,
+    and every rebuttal's "other disputes" step got a tuple instead of texts."""
+    import inspect
+
+    assert "most" in inspect.signature(client._dispute_notices).parameters
+    assert client._arn_notices is not client._dispute_notices
