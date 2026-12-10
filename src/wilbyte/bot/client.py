@@ -6132,12 +6132,37 @@ async def _blacklist_them(responder: Responder, config: Config, asked: str) -> N
     await responder.send("\n".join(said) or "Nothing was tagged.")
 
 
+#: Where `blacklist disputes` got to: the newest notice a finished run read.
+#: "when i rerun the command it should not backtrack everything but new ones"
+#: - 83 notices read again on 10 Dec, three days after 76 were done.
+DISPUTES_DONE_FILE = "blacklist-disputes.json"
+
+
+def _disputes_done_through():
+    """When the newest notice of the last finished run was posted, or None."""
+    try:
+        raw = json.loads((_state_dir() / DISPUTES_DONE_FILE).read_text())
+        return datetime.fromisoformat(raw["through"])
+    except Exception:
+        return None
+
+
+def _disputes_done(through) -> None:
+    if through is None:
+        return
+    path = _state_dir() / DISPUTES_DONE_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"through": through.isoformat()}))
+
+
 async def _blacklist_disputes(bot, responder: Responder, config: Config, since_said: str = "") -> None:
     """`@RYTE blacklist disputes` - every disputing client in the dispute
     channel, by the email on their notice, shown and tagged on one button.
 
-    For the disputes from before Ryte tagged them as they landed. By email
-    only, like the live ones; a notice with no email is listed for a person.
+    Only the notices since the last run that finished - the button pressed,
+    or nobody left to tag. `since <date>` reads back to that date instead.
+    By email only, like the live ones; a notice with no email is listed for a
+    person.
     """
     from .. import rebuttal as rules_doc
 
@@ -6145,16 +6170,19 @@ async def _blacklist_disputes(bot, responder: Responder, config: Config, since_s
     if since_said and since is None:
         await responder.send(f"I can't read “{since_said}” as a date - try `blacklist disputes since 11/1/2026`.")
         return
+    after = None if since is not None else _disputes_done_through()
     where = getattr(config.secrets, "discord_dispute_channel_id", None)
     channel = bot.get_channel(int(where)) if where and str(where).isdigit() else None
     if channel is None:
         await responder.send("I don't know the dispute channel - DISCORD_DISPUTE_CHANNEL_ID isn't set.")
         return
-    asks, seen, no_email, notices = [], set(), [], 0
+    asks, seen, no_email, notices, newest = [], set(), [], 0, None
     try:
         async for one in channel.history(limit=2000):
             when = getattr(one, "created_at", None)
             if since is not None and when is not None and when.date() < since:
+                continue
+            if after is not None and when is not None and when <= after:
                 continue
             said = _all_text(one).strip()
             if not said:
@@ -6163,6 +6191,8 @@ async def _blacklist_disputes(bot, responder: Responder, config: Config, since_s
             if len(found.missing()) >= 3 and not found.arn and not found.mid:
                 continue                                  # not a dispute notice
             notices += 1
+            if when is not None and (newest is None or when > newest):
+                newest = when
             name = " ".join(str(found.customer_name or "").split())
             email = " ".join(str(found.customer_email or "").split())
             if "@" not in email:
@@ -6176,22 +6206,32 @@ async def _blacklist_disputes(bot, responder: Responder, config: Config, since_s
         log.warning("Couldn't read back through the dispute channel", exc_info=True)
         await responder.send("I couldn't read back through the dispute channel.")
         return
+    last = f" since my last run ({after:%b %-d})" if after is not None else ""
     if not notices:
+        if after is not None:
+            await responder.send(f"No new dispute notices{last}. "
+                                 "`blacklist disputes since 11/1/2026` reads further back.")
+            return
         await responder.send("No dispute notices in the dispute channel" + (f" since {since_said}." if since else "."))
         return
-    head = (f"⚖️ **{notices} dispute notice(s)**" + (f" since {since_said}" if since else "")
+    head = (f"⚖️ **{notices} {'new ' if after is not None else ''}dispute notice(s)**"
+            + (f" since {since_said}" if since else last)
             + f" - **{len(asks)}** client(s) with an email.")
     if no_email:
         head += "\n⚠ No email on the notice, so not tagged (do these by hand): " + ", ".join(
             f"**{one}**" for one in sorted(set(no_email)))
     await responder.send(head)
-    if asks:
-        await _blacklist_several(responder, config, asks)
+    finished = await _blacklist_several(responder, config, asks) if asks else True
+    # Only a finished run moves the mark on: "Leave it", or GHL not
+    # answering, and the same notices are offered again next time.
+    if finished and (after is None or (newest is not None and newest > after)):
+        _disputes_done(max(one for one in (newest, after) if one is not None))
 
 
-async def _blacklist_several(responder: Responder, config: Config, asks) -> None:
+async def _blacklist_several(responder: Responder, config: Config, asks) -> bool:
     """Several people at once - "blacklist these people" and a name and email
-    for each. One list, one button.
+    for each. One list, one button. True when it finished: tagged, or
+    nobody left to tag.
 
     Each by their email. Somebody GHL doesn't have is said and left out; so
     is a name that doesn't match the contact the email belongs to, flagged
@@ -6204,10 +6244,10 @@ async def _blacklist_several(responder: Responder, config: Config, asks) -> None
         )
     except PIPELINE_ERRORS as exc:
         await responder.send(embed=embeds.error(f"Couldn't read GHL\n{exc}"))
-        return
+        return False
     if problems:
         await responder.send(embed=embeds.error("\n".join(problems)))
-        return
+        return False
 
     lines, left, missing = [], [], []
     for one in looked:
@@ -6233,7 +6273,7 @@ async def _blacklist_several(responder: Responder, config: Config, asks) -> None
 
     if not left:
         await responder.send("Nobody to tag:\n" + "\n".join(lines))
-        return
+        return True
     view = views.ConfirmView(
         requester_id=responder.requester_id,
         timeout=config.discord.approval_timeout_seconds,
@@ -6244,18 +6284,19 @@ async def _blacklist_several(responder: Responder, config: Config, asks) -> None
     await responder.send(f"🚫 Tagging **{tag}** in GHL:\n" + "\n".join(lines), view=view)
     await view.wait()
     if not view.confirmed:
-        return
+        return False
     try:
         done, trouble = await asyncio.to_thread(jobs.blacklist_them, config, left, tag)
     except PIPELINE_ERRORS as exc:
         await responder.send(embed=embeds.error(f"Couldn't tag them\n{exc}"))
-        return
+        return False
     # Said again at the end: pressing the button replaces the list with
     # "Working on it…", and whoever was skipped went with it.
     said = [f"🚫 Tagged **{one}**" for one in done]
     said += [f"⚠ {one}" for one in trouble]
     said += missing
     await responder.send("\n".join(said) or "Nothing was tagged.")
+    return True
 
 
 def _carries(contact: dict, tag: str) -> bool:

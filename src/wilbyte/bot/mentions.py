@@ -1843,7 +1843,7 @@ HELP_TEXT = """**Hi, I'm RYTE** 🤖 — I write copy in Agent Lead Lab's voice.
 > @RYTE **how many are going live thursday** — who the board says goes live
 > on a day, with what they bought and whether their card is ticked. Any day:
 > tomorrow, monday, 09/18
-> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL · **blacklist disputes** — everyone in the dispute channel, on one button
+> @RYTE **blacklist Juliana Hernandez** — tag a client blacklisted in GHL · **blacklist disputes** — the dispute notices since its last run, on one button (**since 11/1** reads further back)
 > after a chargeback. Shows every contact that matches before anything is
 > written, and never tags on a name it only half-matched
 > @RYTE **quiet auto** — just the next 10 quiet channels, the same way as **quiet**. **quiet retry**

@@ -617,9 +617,14 @@ def test_blacklist_disputes_is_understood():
     assert mentions.parse("<@1> blacklist Juliana Hernandez").action == "blacklist"
 
 
-def _past(monkeypatch, notices, *, contacts, press=True, since=""):
+def _past(monkeypatch, notices, *, contacts, press=True, since="", state=None):
+    import tempfile
     from datetime import datetime, timezone
+    from pathlib import Path
 
+    # Where it got to is kept between runs - never in the real state folder.
+    where = Path(state or tempfile.mkdtemp())
+    monkeypatch.setattr(bot_client, "_state_dir", lambda: where)
     crm = Crm(contacts)
     monkeypatch.setattr(ghl, "GHLClient", lambda token, location, **kw: crm)
     monkeypatch.setattr(bot_client, "_all_text", lambda message: message.content)
@@ -672,6 +677,34 @@ def test_since_a_date(monkeypatch):
     notices = [((2026, 12, 4), _notice()), ((2026, 10, 1), _notice("Juliana Hernandez", "hjuliana650@gmail.com"))]
     crm, said = _past(monkeypatch, notices, contacts=[JACOB, JULIANA], since="11/1/2026")
     assert crm.tagged == [("j1", ["blacklisted"])] and "since 11/1/2026" in said[0]
+
+
+# "when i rerun the command it should not backtrack everything but new ones" (10 Dec 2026).
+
+def test_a_second_run_reads_only_the_new_notices(monkeypatch, tmp_path):
+    first = [((2026, 12, 4), _notice())]
+    _past(monkeypatch, first, contacts=[JACOB], state=tmp_path)
+    later = [((2026, 12, 9), _notice("Juliana Hernandez", "hjuliana650@gmail.com"))] + first
+    crm, said = _past(monkeypatch, later, contacts=[JACOB, JULIANA], state=tmp_path)
+    assert crm.tagged == [("c1", ["blacklisted"])]                   # Juliana only
+    assert "**1 new dispute notice(s)** since my last run (Dec 4)" in said[0]
+    _, said = _past(monkeypatch, later, contacts=[JACOB, JULIANA], state=tmp_path)
+    assert said == ["No new dispute notices since my last run (Dec 9). "
+                    "`blacklist disputes since 11/1/2026` reads further back."]
+
+
+def test_leave_it_offers_the_same_ones_again(monkeypatch, tmp_path):
+    notices = [((2026, 12, 4), _notice())]
+    _past(monkeypatch, notices, contacts=[JACOB], press=False, state=tmp_path)
+    crm, _ = _past(monkeypatch, notices, contacts=[JACOB], state=tmp_path)
+    assert crm.tagged == [("j1", ["blacklisted"])]
+
+
+def test_since_a_date_still_reads_back_past_the_last_run(monkeypatch, tmp_path):
+    notices = [((2026, 12, 4), _notice())]
+    _past(monkeypatch, notices, contacts=[JACOB], state=tmp_path)
+    _, said = _past(monkeypatch, notices, contacts=[JACOB], since="11/1/2026", state=tmp_path)
+    assert "**1 dispute notice(s)** since 11/1/2026" in said[0]
 
 
 # "can you have ryte where we have disputes right, it message nicole dm her privately ... to pause that
