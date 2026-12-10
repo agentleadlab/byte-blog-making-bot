@@ -1705,8 +1705,9 @@ def test_a_numbered_column_is_not_given_two_inches_of_white_space():
         ["Field", "Value"], [["Initiated By", "Customer"]], 2
     )
 
-    assert numbered[0] == 0.55
-    assert sum(numbered) == pytest.approx(sum(labelled))
+    # Fixed twips now, every table 9360 (6.5") wide.
+    assert numbered == [700, 8660]
+    assert sum(numbered) == sum(labelled) == 9360
 
 
 def test_the_tables_reach_the_finished_file(tmp_path):

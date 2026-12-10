@@ -4763,6 +4763,7 @@ async def _rebuttal(responder: Responder, config: Config, message, said: str, *,
         # strong evidence" - off the dispute channel's own notices.
         others = rules_doc.other_disputes(dispute, await _dispute_notices(bot, config))
         found.pattern = rules_doc.pattern_said(others)
+        found.companions = others
         # Pasted, or transcribed off a screenshot of the portal - either
         # reaches the same section. A picture of the gateway record is easier
         # to produce than a tidy copy of it, and RYTE reads what is in it.

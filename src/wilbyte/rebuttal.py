@@ -218,6 +218,20 @@ CODES = {
         "terms saying results are not guaranteed. Lead with delivery and the "
         "sales - a lead that closed a sale is not a poor-quality lead",
     ),
+    "53": (
+        "Defective / Not as Described",
+        "that what arrived was defective or not what was described",
+        "the same as 13.3: what was promised, what arrived, and what the "
+        "cardholder did with it - a sale closed from the leads, or a "
+        "complaint they raised and we resolved",
+    ),
+    "7030": (
+        "Authorization",
+        "that the transaction was not properly authorised by the issuer",
+        "the authorisation and settlement record: the approval, and the "
+        "reference number settlement produced - a declined authorisation "
+        "produces no reference number",
+    ),
     "8002": (
         "Credit Not Processed",
         "that a refund or credit was promised or owed and never given",
@@ -227,6 +241,23 @@ CODES = {
         "conversations says so; and that the leads were delivered in full, "
         "so nothing was left owing. Lead with the no-credit clause",
     ),
+}
+
+#: What the summary opens with, by code. Strongest fact first - and which
+#: fact is strongest depends entirely on what the code says went wrong.
+OPENS = {
+    **dict.fromkeys(("37", "10.4", "4837"), (
+        "the gateway's authorisation record: the AVS match, \"Initiated By: "
+        "Customer\", and the cardholder's own form submission")),
+    "13.1": ("the delivery file, and that the cardholder's own email address "
+             "has editor access to it"),
+    **dict.fromkeys(("53", "13.3", "4553", "4853"), (
+        "either a sale the cardholder closed from the leads, or a complaint "
+        "they raised and we resolved")),
+    "7030": ("the settlement record - a declined authorisation produces no "
+             "reference number, so a settled payment carrying one was approved"),
+    **dict.fromkeys(("8002", "13.6"), (
+        "the contract clause saying there are no refunds or credits")),
 }
 
 #: The codes that ask WHO paid rather than what was sold. On these the
@@ -606,6 +637,9 @@ class Gathered:
     rebuttal_name: str = ""
     timeline: list = field(default_factory=list)
     holes: list = field(default_factory=list)
+    #: The same cardholder's other disputes, as Disputes - for the
+    #: "Document 1 of 2" note and the metadata table's last row, by ARN.
+    companions: list = field(default_factory=list)
 
 
 def spelled(said: str) -> str:
@@ -708,9 +742,12 @@ def letter_them(exhibits: list) -> list:
     the messages before the purchase come before the contract, which comes
     before the invoice, which comes before what was delivered.
     """
+    # The lead sheets last: they are the landscape section at the back of
+    # the document, and lettered anywhere else the letters would run out of
+    # order down the page.
     order = (
-        "texts", "discord", "contract", "invoice", "payment", "sheet", "sale",
-        "other",
+        "texts", "discord", "contract", "invoice", "payment", "sale", "other",
+        "sheet",
     )
     lettered = []
     letter = ord("A")
@@ -822,45 +859,70 @@ def writing_prompt(one: Dispute, found: Gathered, exhibits: list) -> str:
             if found.payment else ""
         )
         + f"\n\nWHAT OUR RECORDS SHOW\n{seen}\n\nEXHIBITS ATTACHED\n{files}\n\n"
-        "Write:\n\n"
-        "SUMMARY:\nTwo or three paragraphs. What was bought, what was "
-        "delivered, what the cardholder did with it, and why the dispute has "
-        "no basis. Concrete and dated.\n\n"
-        "Then between three and six arguments. Write each one as:\n\n"
-        "ARGUMENT: The service was clearly described before purchase "
-        "(Exhibit A)\n"
-        "Then two to five sentences making it, quoting the messages, the notes "
-        "and the terms with their dates.\n\n"
+        + opens_with(one)
+        + (
+            "\n\nTHE SAME CARDHOLDER'S OTHER DISPUTES\n" + found.pattern
+            if str(found.pattern).strip() else ""
+        )
+        + "\n\nWrite it in this order, with these labels.\n\n"
+        "SUMMARY:\nFour to six paragraphs. Assume this is the only part that "
+        "gets read: if the analyst stops here, they must have the case. Each "
+        "paragraph opens with ONE sentence in **double asterisks** that is the "
+        "complete argument of that paragraph, then supports it with dates, "
+        "sums and exhibit letters. Strongest fact first - see WHAT TO OPEN "
+        "WITH above.\n\n"
+        "Then the numbered sections, each one expanding one summary "
+        "paragraph, in this order - leaving out any the evidence above cannot "
+        "support rather than padding it:\n"
+        "1. The single strongest fact, in full.\n"
+        "2. The cardholder's own order or authorization - their words, with "
+        "when they said them.\n"
+        "3. What was described against what was delivered - as a two-column "
+        "table, \"TABLE: Described | Delivered\", one row per promise.\n"
+        "4. Their conduct after the transaction - further purchases, "
+        "continued contact, the leads worked.\n"
+        "5. The companion dispute - only if the cardholder's other disputes "
+        "are listed above; cite it by its ARN.\n"
+        "Write each as:\n\n"
+        "ARGUMENT: The cardholder placed the order in writing (Exhibit A)\n"
+        "Then the paragraphs making it, quoting the messages, the notes and "
+        "the terms with their dates.\n\n"
+        "The line after ARGUMENT: is a heading - a short phrase naming the "
+        "argument, at most twelve words, with the exhibits it rests on in "
+        "brackets, and no full stop at the end. Do not number them; they are "
+        "numbered when the document is set.\n\n"
         "Where an argument rests on a set of fields rather than on a story - "
-        "the gateway's authorisation data, an invoice's event log, the "
-        "customer's own details against what we recorded - put them in a "
-        "table under the sentences instead of listing them in prose. Write it "
-        "as:\n\n"
+        "the gateway's authorisation data, an invoice's event log, a payment "
+        "history - put them in a table under the sentences:\n\n"
         "TABLE: Field | Value | What it means\n"
         "Initiated By | Customer | The cardholder started the payment; we did "
         "not key it in.\n"
         "AVS Response | Y | Full match on the billing street address and the "
         "postal code.\n\n"
-        "The line after TABLE: is the headings. Every line under it with a | "
-        "in it is a row, and the first line without one ends the table. Two or "
-        "three columns, and keep every cell to a phrase or one short sentence "
-        "- a table of paragraphs is worse than the paragraph it replaced. "
-        "Use a table only where the fields are the argument; never to hold "
-        "prose that reads better as prose.\n\n"
-        "The line after ARGUMENT: is a heading - a short phrase naming the "
-        "argument, at most twelve words, with the exhibits it rests on in "
-        "brackets, and no full stop at the end. Do not number them; they are numbered when the document "
-        "is set.\n\n"
+        "The line after TABLE: is the headings; every line under it with a | "
+        "is a row, and the first line without one ends the table. Two to four "
+        "columns, each cell a phrase or one short sentence. A payment history "
+        "is four columns: Date | Amount | What it paid for | Status.\n\n"
+        "Once, inside whichever section it belongs to, the single sentence "
+        "from the cardholder that decides the case, word for word, as:\n"
+        "QUOTE: (their exact words, copied from the exhibits)\n"
+        "Only words the cardholder actually wrote. Leave it out if there are "
+        "none.\n\n"
+        "Then ELEMENTS: and, one per line, what this reason code requires and "
+        "what the record shows against it, as `requirement | what the record "
+        "shows (Exhibit X)`. Three to six rows. This is the analyst's "
+        "checklist, so keep each cell short enough to tick.\n\n"
         "Then KEY MESSAGES: and, one per line, the handful of messages that "
         "decide this - at most eight - as `when | who | what they said`. Use "
         "'Cardholder' and 'Agent Lead Lab' as the sender. Quote the words, "
         "translated, and keep each under twenty-five words. Leave this out "
         "entirely if there are no messages in the exhibits.\n\n"
-        "Then CONCLUSION: and one paragraph. Where the case is a set of "
-        "facts the issuer has to weigh against each other rather than one "
-        "argument, follow that paragraph with a numbered table - "
-        "\"TABLE: # | Fact\" and a numbered line for each - so the person "
-        "deciding can read the whole answer in the time they have.\n\n"
+        "Then CONCLUSION: and three or four paragraphs restating the case in "
+        "the order above. The last asks for the dispute to be resolved in the "
+        "merchant's favor and the "
+        + (one.amount or "disputed amount")
+        + " restored, and then asks for the cardholder's written statement "
+        "of what they say was wrong.\n\n"
         "Rules. Cite only what is above - never a fact, date or sum that is "
         "not written there. Cite exhibits by letter, and only ones that "
         "exist. Where the money needs explaining, show the arithmetic. Quote "
@@ -885,10 +947,20 @@ def writing_prompt(one: Dispute, found: Gathered, exhibits: list) -> str:
         "Never call the cardholder he, she, him, her, his or hers - nothing "
         "in the record says which, and a wrong one is an error the issuer "
         "reads. Use their name or 'the cardholder'. "
-        "Write it as the merchant: 'we', 'our records'. No markdown - no "
-        "asterisks, no hashes. The only labels are SUMMARY:, ARGUMENT: and "
-        "CONCLUSION:, each on a line of its own."
+        "Write it as the merchant: 'we', 'our records'. The only markup is "
+        "**bold** for the sentence that opens each summary paragraph and "
+        "{{italic}} for a document's or a field's own wording - no other "
+        "asterisks, no hashes, no placeholders: a document with a gap in it "
+        "does not go out. The only labels are SUMMARY:, ARGUMENT:, TABLE:, "
+        "QUOTE:, ELEMENTS:, KEY MESSAGES: and CONCLUSION:, each on a line of "
+        "its own."
     )
+
+
+def opens_with(one: Dispute) -> str:
+    """What the summary must open with, for this code. "" when unknown."""
+    lead = OPENS.get(one.code)
+    return f"\n\nWHAT TO OPEN WITH\nFor reason code {one.code}, the summary opens with {lead}." if lead else ""
 
 
 def aimed_at(one: Dispute) -> str:

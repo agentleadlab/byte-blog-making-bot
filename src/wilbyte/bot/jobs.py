@@ -8446,7 +8446,9 @@ def write_rebuttal(config: Config, dispute, found, exhibits, *, into) -> "object
     client = Anthropic(api_key=config.secrets.anthropic_api_key)
     response = client.messages.create(
         model=config.copy.model,
-        max_tokens=4000,
+        # Four to six summary paragraphs, the sections, an elements table and
+        # a three-paragraph conclusion: more than 4000 tokens' worth.
+        max_tokens=8000,
         system=(
             "You write chargeback rebuttals for a lead-generation company, to "
             "be submitted to a card acquirer. Every sentence must trace to the "
@@ -8481,7 +8483,7 @@ def _split_written(said: str) -> dict:
     # The message table is pulled out and set as a table; everything else is
     # laid out as written.
     found = re.search(
-        r"^\s*KEY\s+MESSAGES\s*[:.]?\s*$(.*?)(?=^\s*(?:CONCLUSION|ARGUMENT|SUMMARY|TIMELINE)\s*[:.]?\s*$|\Z)",
+        r"^\s*KEY\s+MESSAGES\s*[:.]?\s*$(.*?)(?=^\s*(?:CONCLUSION|ARGUMENT|SUMMARY|TIMELINE|ELEMENTS|QUOTE)\b|\Z)",
         text, re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
     if not found:
