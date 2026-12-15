@@ -48,9 +48,10 @@ class Button:
         self.confirmed = self.press
 
 
-def _run(monkeypatch, *, press=True):
-    monkeypatch.setattr(jobs, "tracker_everything", lambda config: (TRACKER, []))
-    makers = {"Madison McGill": "Arnold Tarpley"}
+def _run(monkeypatch, *, press=True, tracker=None, makers=None, known=()):
+    monkeypatch.setattr(jobs, "tracker_everything", lambda config: (tracker or TRACKER, []))
+    monkeypatch.setattr(jobs, "tracker_closer_names", lambda config: list(known))
+    makers = makers or {"Madison McGill": "Arnold Tarpley"}
     monkeypatch.setattr(jobs, "payra_closers", lambda config, disputes: [
         {"closer": makers.get(one.customer_name, ""), "invoice": "19748" if one.customer_name in makers else "",
          "problem": "" if one.customer_name in makers else "no invoice for them in Payra"} for one in disputes])
@@ -137,3 +138,72 @@ def test_a_win_in_sales_is_read(monkeypatch):
     assert trouble == ""
     assert wins == [{"email": "carlosrmendoza@gmail.com", "name": "Carlos Mendoza",
                      "tagged": ["Andrea Brazon", "andreabrazon"], "url": "u"}]
+
+
+# 15 Dec 2026: the tracker said "Santigao Villegas" (Payra's spelling) while
+# the summary beside it counts "Santiago Villegas" - so his rows never counted.
+
+SUMMARY_TAB = [
+    ["Name of Disputer", "Date of Transaction", "Amount", "Closer", "Status", "ARN", "", ""],
+    ["Jacob Sides", "11/18/2026", "$1,397.25", "Arnold Tarpley", "Win", "6455", "", "Closer", "Losses"],
+    ["Durojaiye Farinloye", "11/10/2026", "$1,035.00", "Santigao Villegas", "Win", "2455", "", "Arnold Tarpley", "0"],
+    ["Yaj Patel", "11/27/2026", "$776.25", "", "Pending", "6455", "", "Santiago Villegas", "0"],
+    ["", "", "", "", "", "", "", "Austin Macadam", "0"],
+    ["", "", "", "", "", "", "", "TOTAL", "0"],
+]
+
+
+def test_the_summary_names_are_read():
+    assert jobs.summary_closers(SUMMARY_TAB) == ["Arnold Tarpley", "Santiago Villegas", "Austin Macadam"]
+
+
+def test_spelled_as_the_summary():
+    known = ["Arnold Tarpley", "Santiago Villegas", "Austin Macadam"]
+    assert jobs.spelled_as("Santigao Villegas", known) == "Santiago Villegas"
+    assert jobs.spelled_as("arnold  tarpley", known) == "Arnold Tarpley"
+    assert jobs.spelled_as("Somebody New", known) == "Somebody New"
+    assert jobs.spelled_as("Santigao Villegas", []) == "Santigao Villegas"
+
+
+def test_misspelled_closers_are_offered_a_fix(monkeypatch):
+    tracker = {"Dec 2026": [row[:6] for row in SUMMARY_TAB[:4]]}
+    said, written = _run(monkeypatch, tracker=tracker, makers={"Yaj Patel": "Santigao Villegas"},
+                         known=["Arnold Tarpley", "Santiago Villegas", "Austin Macadam"])
+    assert ("Dec 2026", "D4", "Santiago Villegas") in written                       # new, spelled right
+    assert ("Dec 2026", "D3", "Santiago Villegas", "Santigao Villegas") in written  # the fix, only if unchanged
+    text = "\n".join(said)
+    assert "Payra spells it Santigao Villegas" in text
+    assert "Durojaiye Farinloye (Dec 2026 D3): Santigao Villegas → **Santiago Villegas**" in text
+
+
+def test_a_fix_is_written_only_over_what_it_was(monkeypatch):
+    from wilbyte import gsheets
+
+    cells = {"'Dec 2026'!D3": [["Santigao Villegas"]], "'Dec 2026'!D4": [["Santiago V."]]}
+    put = []
+
+    class Sheets:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def rows(self, sheet, span):
+            return cells.get(span, [])
+
+        def put(self, sheet, span, values):
+            put.append((span, values))
+
+    monkeypatch.setattr(gsheets, "SheetsClient", Sheets)
+    monkeypatch.setattr(gsheets, "credentials", lambda secrets: None)
+    config = SimpleNamespace(secrets=SimpleNamespace(tracker_sheet_id="abc"))
+    done, problems = jobs.tracker_fill_closers(config, [
+        ("Dec 2026", "D3", "Santiago Villegas", "Santigao Villegas"),
+        ("Dec 2026", "D4", "Santiago Villegas", "Santigao Villegas"),
+    ])
+    assert done == 1 and put == [("'Dec 2026'!D3", [["Santiago Villegas"]])]
+    assert problems == ["Dec 2026 D4 was changed meanwhile - left as it is"]

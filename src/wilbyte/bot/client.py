@@ -4938,8 +4938,9 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
         return
 
     column = rules_doc.column_of
+    known = await asyncio.to_thread(jobs.tracker_closer_names, config)
 
-    gaps = []
+    gaps, respell = [], []
     for tab, rows in tabs.items():
         if not rows:
             continue
@@ -4955,35 +4956,50 @@ async def _fill_closers(bot, responder: Responder, config: Config) -> None:
             return str(row[at]).strip() if at is not None and at < len(row) else ""
 
         for number, row in enumerate(rows[1:], start=2):
-            if not cell(row, at_name) or cell(row, at_closer):
+            if not cell(row, at_name):
+                continue
+            if cell(row, at_closer):
+                # "Santigao Villegas" on the list, "Santiago Villegas" on the
+                # summary: the summary never counts that row.
+                written = cell(row, at_closer)
+                right = jobs.spelled_as(written, known)
+                if right != written:
+                    respell.append((tab, f"{jobs._letter_at(at_closer)}{number}", right, written, cell(row, at_name)))
                 continue
             gaps.append((tab, f"{jobs._letter_at(at_closer)}{number}", rules_doc.Dispute(
                 customer_name=cell(row, at_name), customer_email=cell(row, at_email),
                 amount=cell(row, at_amount), transaction_date=cell(row, at_paid))))
-    if not gaps:
+    if not gaps and not respell:
         await responder.send("🧾 Every row on the tracker already has a closer.")
         return
 
-    found = await asyncio.to_thread(jobs.payra_closers, config, [one for _t, _c, one in gaps])
-    wins, trouble = await _sales_wins(bot, config)
+    found = (await asyncio.to_thread(jobs.payra_closers, config, [one for _t, _c, one in gaps])) if gaps else []
+    wins, trouble = (await _sales_wins(bot, config)) if gaps else ([], "")
     fills, lines, unknown = [], [], []
     for (tab, where, one), got in zip(gaps, found):
         who = f"{one.customer_name} — {one.amount or '?'}"
         if not got["closer"]:
             unknown.append(f"• {who} ({tab}) — {got['problem'] or 'Payra did not say'}")
             continue
-        check = closer_check(got["closer"], one.customer_name, one.customer_email, wins) if not trouble else ""
-        note = "; ".join(bit for bit in (check, got["problem"]) if bit)
-        lines.append(f"• {who} → **{got['closer']}**"
+        closer = jobs.spelled_as(got["closer"], known)
+        check = closer_check(closer, one.customer_name, one.customer_email, wins) if not trouble else ""
+        spelled = f"Payra spells it {got['closer']}" if closer != got["closer"] else ""
+        note = "; ".join(bit for bit in (check, spelled, got["problem"]) if bit)
+        lines.append(f"• {who} → **{closer}**"
                      + (f" (INV {got['invoice']})" if got["invoice"] else "")
                      + (f" — {note}" if note else ""))
-        fills.append((tab, where, got["closer"]))
+        fills.append((tab, where, closer))
 
-    said = [f"🧾 **{len(gaps)} row(s) on the tracker have no closer.**"]
+    said = [f"🧾 **{len(gaps)} row(s) on the tracker have no closer.**" if gaps
+            else "🧾 Every row on the tracker has a closer."]
     if lines:
         said += [f"From who made the invoice in Payra ({len(lines)}):"] + lines
     if unknown:
         said += [f"❔ Can't tell from Payra ({len(unknown)}) — fill these by hand:"] + unknown
+    if respell:
+        said += [f"✏️ Spelled differently from the summary, so it doesn't count them ({len(respell)}):"]
+        said += [f"• {name} ({tab} {where}): {was} → **{right}**" for tab, where, right, was, name in respell]
+        fills += [(tab, where, right, was) for tab, where, right, was, _name in respell]
     if trouble:
         said.append(f"⚠ {trouble}")
     if any("⚠ #sales" in one for one in lines):
@@ -5121,7 +5137,10 @@ async def _closer_for(config: Config, dispute) -> str:
     except Exception:
         log.warning("Couldn't ask Payra who made the invoice", exc_info=True)
         return ""
-    return got[0]["closer"] if got else ""
+    if not got or not got[0]["closer"]:
+        return ""
+    known = await asyncio.to_thread(jobs.tracker_closer_names, config)
+    return jobs.spelled_as(got[0]["closer"], known)
 
 
 async def _backfill_tracker(bot, responder: Responder, config: Config, since_said: str = "") -> None:

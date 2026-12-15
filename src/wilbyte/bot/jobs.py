@@ -5963,6 +5963,68 @@ def tracker_everything(config: Config) -> tuple[dict, list[str]]:
 CLOSER_HEADING = re.compile(r"^\s*(?:the\s+)?(?:closer|sales\s*rep)s?(?:\s*name)?\s*$", re.IGNORECASE)
 
 
+def summary_closers(rows: list[list]) -> list[str]:
+    """The closers the tab's summary lists - the names under a "Closer"
+    heading that is not the list's own Closer column (row 1), down to the
+    first blank or TOTAL. The summary counts losses by name, so a closer
+    written any other way is a row it never counts."""
+    names, list_closer = [], None
+    for at, one in enumerate(rows[0] if rows else []):
+        if CLOSER_HEADING.match(str(one or "")):
+            list_closer = at
+            break
+    for number, row in enumerate(rows):
+        for at, one in enumerate(row):
+            if not CLOSER_HEADING.match(str(one or "")) or (number == 0 and at == list_closer):
+                continue
+            for below in rows[number + 1:]:
+                name = str(below[at]).strip() if at < len(below) else ""
+                if not name or name.upper() == "TOTAL":
+                    break
+                if name not in names:
+                    names.append(name)
+    return names
+
+
+def spelled_as(name: str, known: list[str]) -> str:
+    """`name` as the summary spells it - "Santigao Villegas" ->
+    "Santiago Villegas" - or `name` itself when no summary name is that close."""
+    import difflib
+
+    said = " ".join(str(name or "").split())
+    if not said or not known:
+        return said
+    lowered = {one.lower(): one for one in known}
+    if said.lower() in lowered:
+        return lowered[said.lower()]
+    near = difflib.get_close_matches(said.lower(), list(lowered), n=1, cutoff=0.85)
+    return lowered[near[0]] if near else said
+
+
+def tracker_closer_names(config: Config) -> list[str]:
+    """Every closer named in a summary on any tab of the tracker. [] when it
+    can't be read - the names are then written as Payra has them."""
+    from .. import gsheets
+
+    sheet = (getattr(getattr(config, "secrets", None), "tracker_sheet_id", "") or "").strip()
+    if not sheet:
+        return []
+    sheet = gsheets.sheet_id_in(sheet) or sheet
+    try:
+        with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as reading:
+            titles = [str(one.get("title") or "") for one in reading.tabs(sheet)]
+            got = reading.rows_of(sheet, [f"'{one}'!A1:Z80" for one in titles])
+    except Exception:
+        logging.getLogger("wilbyte.bot").warning("Couldn't read the tracker's closer summary", exc_info=True)
+        return []
+    names = []
+    for rows in got:
+        for one in summary_closers(rows or []):
+            if one not in names:
+                names.append(one)
+    return names
+
+
 def payra_closers(config: Config, disputes: list) -> list[dict]:
     """Who made each disputed invoice in Payra, in order. Each:
     {"closer", "invoice", "problem"}. Reads only - one GET per invoice.
@@ -6065,7 +6127,8 @@ def _letter_at(at: int) -> str:
 def tracker_fill_closers(config: Config, fills: list[tuple[str, str, str]]) -> tuple[int, list[str]]:
     """Write each (tab, cell, value) - only where the cell is still empty.
     (written, problems). What somebody typed in the meantime is theirs.
-    Closers and ARNs both."""
+    Closers and ARNs both. A fourth item, (tab, cell, value, was), is a
+    correction: written only while the cell still says `was`."""
     from .. import gsheets
 
     sheet = (getattr(config.secrets, "tracker_sheet_id", "") or "").strip()
@@ -6075,10 +6138,15 @@ def tracker_fill_closers(config: Config, fills: list[tuple[str, str, str]]) -> t
     done, problems = 0, []
     try:
         with gsheets.SheetsClient(gsheets.credentials(config.secrets)) as writing:
-            for tab, cell, closer in fills:
+            for tab, cell, closer, *was in fills:
                 span = f"'{tab}'!{cell}"
                 now = writing.rows(sheet, span) or [[]]
-                if any(str(one).strip() for one in (now[0] if now else [])):
+                there = " ".join(str(one).strip() for one in (now[0] if now else [])).strip()
+                if was:
+                    if there != str(was[0]).strip():
+                        problems.append(f"{tab} {cell} was changed meanwhile - left as it is")
+                        continue
+                elif there:
                     problems.append(f"{tab} {cell} was filled in meanwhile - left as it is")
                     continue
                 writing.put(sheet, span, [[as_text(closer)]])
