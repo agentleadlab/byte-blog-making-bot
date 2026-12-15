@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -67,6 +69,23 @@ def when(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
+#: The least time between two of RYTE's requests to Payra, from anywhere in
+#: RYTE. "fill closers" asked for an invoice per tracker row back to back, and
+#: on 15 Dec 2026 Payra's firewall stopped letting RYTE in - a burst looks
+#: like a bot. Every pass is spaced out the same way.
+PACE_SECONDS = 1.0
+_PACE_LOCK = threading.Lock()
+_last_asked = [0.0]
+
+
+def _paced() -> None:
+    with _PACE_LOCK:
+        wait = _last_asked[0] + PACE_SECONDS - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_asked[0] = time.monotonic()
+
+
 class PayraClient:
     """The site's lists, read. Nothing else - there is no method that writes."""
 
@@ -90,6 +109,7 @@ class PayraClient:
         """One record by its external id ("invoice", "payment"), or None
         when Payra has no such record."""
         url = f"{BASE}/site/{self.site_id}/{kind}/{quote(str(external_id), safe='')}"
+        _paced()
         got = self._http.get(url)
         if got.status_code == 404:
             return None
@@ -104,6 +124,7 @@ class PayraClient:
     def changed(self, kind: str, after: str) -> dict:
         """One page of `kind` ("invoices", "payments") changed after a time."""
         url = f"{BASE}/site/{self.site_id}/{kind}?updated_after={quote(after, safe=':')}"
+        _paced()
         got = self._http.get(url)
         if got.status_code in (401, 403):
             raise _refused(got)

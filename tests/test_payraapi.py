@@ -997,3 +997,28 @@ def test_a_yes_no_flag_is_not_a_note():
     record = {"internal": True, "notes": "", "memo": "AGED IUL / TX, FL", "comment_count": 0}
     assert payraapi.note_fields(record) == [("memo", "AGED IUL / TX, FL")]
     assert payraapi.note_fields({"internal": True}) == []
+
+
+def test_requests_to_payra_are_spaced_out(monkeypatch):
+    """15 Dec 2026: Payra's firewall shut RYTE out after a burst of lookups."""
+    import httpx
+
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(
+        transport=httpx.MockTransport(lambda r: httpx.Response(404)), **kw))
+    monkeypatch.setattr(payraapi, "PACE_SECONDS", 5.0)
+    monkeypatch.setattr(payraapi, "_last_asked", [0.0])
+    clock, slept = [1000.0], []
+    monkeypatch.setattr(payraapi.time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds):
+        slept.append(round(seconds, 2))
+        clock[0] += seconds
+
+    monkeypatch.setattr(payraapi.time, "sleep", sleep)
+    with payraapi.PayraClient("tok-fake", "site1") as client:
+        client.one("invoice", "a")
+        clock[0] += 2.0
+        client.one("invoice", "b")
+        client.one("invoice", "c")
+    assert slept == [3.0, 5.0]

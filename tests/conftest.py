@@ -23,6 +23,8 @@ def _said_nothing_yet(tmp_path, monkeypatch):
     from wilbyte import alive, alreadysaid, delivery, paidsetup, mentionseen, pandadoc, payra, payraapi, keeplist, prefs, quietauto, quietrun, ringtexts, tagreads, usage, watchedseen
 
     monkeypatch.setattr(alreadysaid, "SAID_PATH", tmp_path / "already-said.json")
+    # Payra's requests are spaced a second apart for real; not in tests.
+    monkeypatch.setattr(payraapi, "PACE_SECONDS", 0.0)
     # And read nothing yet. A reading kept by one test and reused by the next
     # would make the second pass or fail on the order they ran in.
     monkeypatch.setattr(tagreads, "READS_PATH", tmp_path / "tag-reads.json")
