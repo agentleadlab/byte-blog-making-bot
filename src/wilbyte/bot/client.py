@@ -14498,7 +14498,10 @@ async def ledger_loop(bot) -> None:
         try:
             await _ledger_pass(bot)
             today = _today(bot.config)
-            if today.weekday() < 5 and today not in dailyops.days_off():
+            # "ryte can stop this" (15 Dec 2026): the lists by themselves only
+            # when PAYMENTS_LISTS_AUTO is on; the cards keep being checked.
+            if (getattr(bot.config.secrets, "payments_lists_auto", False)
+                    and today.weekday() < 5 and today not in dailyops.days_off()):
                 for which in ledger.due_lists(datetime.now(timezone.utc), ledger.said_today(today)):
                     await _ledger_say(bot, which)
                     ledger.said_on(today, which)
@@ -21135,6 +21138,8 @@ def preflight(config: Config) -> list[str]:
          "the ALL CLIENTS tab a closed-down agent's sheet link is kept in"),
         (config.secrets.trello_tags_auto, "TRELLO_TAGS_AUTO",
          "offer new comments and description lines as they are written"),
+        (config.secrets.payments_lists_auto, "PAYMENTS_LISTS_AUTO",
+         "post the payments list by itself at 9 AM and 5, 6, 7 PM"),
     ):
         log.info("  [%s]  %-20s %s", " on" if on else "off", name, what)
     return missing_required

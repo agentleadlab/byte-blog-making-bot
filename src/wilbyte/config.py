@@ -175,6 +175,9 @@ class Secrets:
     # `trello tags`. It never writes on its own either way: the list comes with
     # the same button, and nothing lands until somebody presses it.
     trello_tags_auto: bool = False
+    #: The payments list said by itself at 9 AM and 5, 6, 7 PM. Off: only
+    #: when asked (`who's not set up`).
+    payments_lists_auto: bool = False
     # Where the board's own messages go. Falls back to the posting channel.
     discord_board_channel_id: str | None = None
     # Who gets pinged when the board needs a person rather than a report.
@@ -435,6 +438,8 @@ def load_config(path: Path | None = None, *, load_env: bool = True) -> Config:
                 trello_agents_auto=(_env("TRELLO_AGENTS_AUTO") or "").strip().lower()
                 in ("1", "true", "yes"),
                 trello_tags_auto=(_env("TRELLO_TAGS_AUTO") or "").strip().lower()
+                in ("1", "true", "yes"),
+                payments_lists_auto=(_env("PAYMENTS_LISTS_AUTO") or "").strip().lower()
                 in ("1", "true", "yes"),
                 discord_board_channel_id=_env("DISCORD_BOARD_CHANNEL_ID"),
                 discord_notify_user_id=_env("DISCORD_NOTIFY_USER_ID"),
