@@ -4825,11 +4825,15 @@ async def _rebuttal(responder: Responder, config: Config, message, said: str, *,
             "Attachments filed as: "
             + ", ".join(f"{one.name} → {one.kind}" for one in exhibits)
         )
+    if found.hub_used:
+        note.append("From the hub: " + ", ".join(found.hub_used) + ".")
     still = rules_doc.what_is_missing(found, exhibits, dispute)
     if still:
         note.append(f"⚠ Still needed ({len(still)}) — it's listed at the top of the file.")
     if skipped:
         note.append("⚠ Couldn't read: " + ", ".join(skipped))
+    # What only a person can do, in the portal, in the order the Loom did it.
+    note += rules_doc.elevate_steps(dispute, exhibits, found)
     note.append("_Read it before it goes anywhere. Nothing in it is invented, but "
                 "nothing in it has been checked by a person either._")
     await responder.send("\n".join(note), file=discord.File(str(path)))

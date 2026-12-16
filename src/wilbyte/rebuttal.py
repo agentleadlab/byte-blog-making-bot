@@ -640,6 +640,9 @@ class Gathered:
     #: The same cardholder's other disputes, as Disputes - for the
     #: "Document 1 of 2" note and the metadata table's last row, by ARN.
     companions: list = field(default_factory=list)
+    #: What came from the Lead Lab hub's dispute pack (texts, the hub-signed
+    #: contract, its delivery record), for the reply - see `from_hub`.
+    hub_used: list = field(default_factory=list)
 
 
 def spelled(said: str) -> str:
@@ -1357,3 +1360,146 @@ def what_is_missing(
             "Paste them into the command and they go in the addendum."
         )
     return holes
+
+
+# ------------------------------------------------------------ the hub's pack
+
+# The Lead Lab hub keeps a pack per chargeback (16 Dec 2026, "i want ryte to
+# learn how to do this from fetching all information to actually creating the
+# right thing"). What the Loom walkthrough did by hand and RYTE didn't yet:
+#
+#   * the client's own texts - "look for his conversation... since we don't
+#     have any" - are in Rook's thread on the Lead Lab number, and the hub
+#     lifts their "yes that's correct" / "just paid" / "got them" lines out;
+#   * a contract signed on the hub's own page (pay-link orders) never went
+#     through PandaDoc, so _signed_contract can't find it - the hub has it,
+#     with the signer's IP, browser and the time, which on a fraud code is
+#     exactly the "who paid" proof;
+#   * the delivery: the Trello order and setup cards stopped being made on
+#     16 Dec, so for new orders the card RYTE read delivery off is not there.
+#     The hub counted every lead it sent, and when.
+#
+# Each only fills what is still empty: something found the usual way, or
+# attached by a person, wins.
+
+def _day(said) -> str:
+    when = str(said or "")[:10]
+    try:
+        return f"{date.fromisoformat(when):%B %-d, %Y}"
+    except ValueError:
+        return when
+
+
+def hub_texts(pack: dict) -> str:
+    """The client's own words off the hub's Rook thread, each with the message
+    of ours it answered, so "yes" reads as a yes to something."""
+    texts = (pack or {}).get("texts") or {}
+    messages = texts.get("messages") or []
+    quotes = texts.get("client_quotes") or []
+    if not quotes:
+        return ""
+    lines = []
+    for quote in quotes[-6:]:
+        asked = ""
+        for one in messages:
+            if one.get("at") and quote.get("at") and one["at"] >= quote["at"]:
+                break
+            if one.get("from_me"):
+                asked = str(one.get("body") or "")
+        if asked:
+            lines.append(f"{_day(quote.get('at'))} — we wrote: “{asked.strip()}”")
+        lines.append(f"{_day(quote.get('at'))} — the cardholder replied: “{str(quote.get('text') or '').strip()}”")
+    return ("Text messages on the Agent Lead Lab number, from the cardholder's own phone:\n"
+            + "\n".join(lines))
+
+
+def hub_contract(pack: dict) -> dict | None:
+    """The hub's signed contract, or None."""
+    for one in (pack or {}).get("contract") or []:
+        if one.get("status") == "signed" and one.get("signed_at"):
+            return one
+    return None
+
+
+def hub_contract_said(one: dict) -> str:
+    said = [f"Signed electronically on {_day(one.get('signed_at'))} at {str(one.get('signed_at'))[11:16]} UTC"
+            + (f" by {one['signer_name']}" if one.get("signer_name") else "")
+            + (f" ({one['signed_email']})" if one.get("signed_email") else "") + "."]
+    if one.get("ip"):
+        said.append(f"Signed from IP address {one['ip']}"
+                    + (f" on {one['browser']}" if one.get("browser") else "") + ".")
+    if one.get("viewed_at"):
+        said.append(f"The contract was opened on {_day(one['viewed_at'])} before it was signed.")
+    if one.get("doc_sha256"):
+        said.append(f"Document fingerprint (SHA-256) of the signed copy: {one['doc_sha256']}.")
+    return " ".join(said)
+
+
+def hub_delivery(pack: dict) -> str:
+    """Leads the hub sent them, counted, with the first and last time; aged
+    sheets filled. "" when the hub sent them nothing."""
+    lines = []
+    for row in (pack or {}).get("hub_rows") or []:
+        for sent in row.get("sent") or []:
+            if sent.get("leads"):
+                lines.append(f"{sent['leads']} {row.get('lead_type') or ''} leads delivered by {sent.get('channel')}"
+                             f" between {_day(sent.get('first'))} and {_day(sent.get('last'))}"
+                             f" (order of {row.get('ordered') or '?'}, {row.get('delivered') or 0} counted delivered).")
+    for order in (pack or {}).get("orders") or []:
+        pull = order.get("aged_pull") or {}
+        if pull.get("status") == "filled":
+            lines.append(f"{pull.get('count') or order.get('qty')} {order.get('lead_type') or ''} aged leads "
+                         f"delivered to their sheet on {_day(pull.get('at') or order.get('paid_at'))}"
+                         f" ({order.get('order')}).")
+    return ("The hub's delivery record:\n" + "\n".join(" ".join(one.split()) for one in lines)) if lines else ""
+
+
+def from_hub(found: "Gathered", pack: dict | None) -> list[str]:
+    """Fill what is still empty in `found` from the hub's pack. Returns what
+    was used, for the reply. The contract's PDF is fetched by the caller (it
+    is a network read; this stays pure) from `hub_contract(pack)["pdf"]`."""
+    used = []
+    if not pack:
+        return used
+    if not found.texts:
+        found.texts = hub_texts(pack)
+        if found.texts:
+            used.append("their texts")
+    one = hub_contract(pack)
+    if one is not None and not found.contract and not found.contract_pdf:
+        found.contract = hub_contract_said(one)
+        found.aged = False
+        used.append("the contract signed on the hub (IP and time)")
+    delivered = hub_delivery(pack)
+    if delivered and not found.delivery:
+        found.delivery = delivered
+        used.append("the hub's delivery record")
+    elif delivered:
+        found.delivery = found.delivery + "\n\n---\n" + delivered
+    return used
+
+
+# -------------------------------------------------------------- ElevateQS
+
+def elevate_steps(one: Dispute, exhibits: list, found: "Gathered") -> list[str]:
+    """What the person submitting does in the ElevateQS portal, in the order
+    the Loom did it - the part no file can do for them."""
+    kinds = {e.kind for e in exhibits}
+    order = ["invoice"]
+    if one.code in WHO_PAID:
+        order.append("the bank's dispute form, signed")
+    order += ["contract" if ("contract" in kinds or found.contract) else None,
+              "screenshots (their sheet's Share box with only their email, their texts)",
+              "this rebuttal (save it as PDF)"]
+    steps = ["**In ElevateQS** (a person — the login code goes to the Lead Lab Gmail):"]
+    if one.code in WHO_PAID:
+        steps.append(f"• Code {one.code} is fraud: download the bank's dispute form from the case, sign and date "
+                     "it in PandaDoc, download it, archive the PandaDoc copy.")
+        steps.append("• Evidence question: “Yes, I have photographic or email evidence / documentation to prove "
+                     "the cardholder is in possession.”")
+    elif not one.code:
+        steps.append("• No reason code on the alert — read it on the case and reply with it, I'll aim the letter at it.")
+    steps.append("• Why it's invalid: paste the rebuttal's summary paragraph.")
+    steps.append("• Next step, then upload in this order: " + " → ".join(o for o in order if o) + ". Next step.")
+    steps.append("• Then say “answered” in this thread.")
+    return steps

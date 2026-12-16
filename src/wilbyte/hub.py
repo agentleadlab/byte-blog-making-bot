@@ -484,3 +484,61 @@ def rook_convo(secrets, key: str, *, limit: int = 20) -> dict | None:
     """{convo: {key, name, ...}, messages: [{id, at, from_me, by, body, ...}]}, oldest first.
     By key, not phone, so no number sits in the hub's request log."""
     return _rook_get(secrets, "convo", {"key": key, "limit": limit})
+
+
+#: The hub's dispute pack (Lead Lab hub, distro/dispute_pack.py, 16 Dec 2026).
+DISPUTE_DOOR = "/api/readonly/dispute"
+
+
+def dispute_pack(secrets, *, arn: str = "", email: str = "", timeout: float = 30.0) -> dict | None:
+    """Everything the hub holds about one chargeback, in one read - or None when
+    the hub has nothing for it (an ARN from before the hub saved cases, an
+    email it has never seen).
+
+    Asked by ARN first: the hub matched that payment to its customer when the
+    red card posted. By email only when there is no ARN, and never by name -
+    a name can't tell two clients apart.
+
+    What comes back (the parts the rebuttal uses): `contract` (the hub's own
+    e-sign: signed_at, signer_name, ip, browser, doc_sha256, a pdf link),
+    `orders` (the disputed one marked), `hub_rows` (leads sent per channel,
+    first and last time, the sheet), `texts.client_quotes` (the client's own
+    "yes" / "just paid" / "got them" lines on the Lead Lab number, passwords
+    already hidden) and `notes`. HubError on a refused key or a broken answer,
+    never with the token in it."""
+    token = (getattr(secrets, "hub_api_token", "") or "").strip()
+    if not token:
+        raise HubError("No HUB_API_TOKEN in .env - the hub's read-only key goes there.")
+    params = {"arn": arn} if str(arn or "").strip() else {"email": email} if str(email or "").strip() else {}
+    if not params:
+        return None
+    try:
+        reply = httpx.get(f"{_root(secrets)}{DISPUTE_DOOR}", params=params, timeout=timeout,
+                          headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise HubError(f"Couldn't reach the hub: {type(exc).__name__}") from None
+    if reply.status_code in (401, 403):
+        raise HubError("The hub refused RYTE's key for disputes - check HUB_API_TOKEN "
+                       "against the hub's READONLY_API_TOKEN.")
+    if reply.status_code in (400, 404):
+        return None
+    if reply.status_code >= 400:
+        raise HubError(f"The hub answered {reply.status_code} for the dispute.")
+    try:
+        body = reply.json()
+    except ValueError:
+        raise HubError("The hub's answer wasn't JSON.") from None
+    return body if isinstance(body, dict) and body.get("ok") else None
+
+
+def contract_pdf(url: str, *, timeout: float = 30.0) -> bytes:
+    """The signed contract's PDF from the hub's own link (its token is the key;
+    no RYTE key goes with it). b"" when it can't be had."""
+    if not str(url or "").startswith("https://"):
+        return b""
+    try:
+        reply = httpx.get(url, timeout=timeout, follow_redirects=True)
+    except httpx.HTTPError:
+        return b""
+    data = reply.content if reply.status_code == 200 else b""
+    return data if data.startswith(b"%PDF") else b""

@@ -6745,6 +6745,7 @@ def rebuttal_evidence(config: Config, dispute) -> "object":
         cards = rules.named_that(name, every) or _cards_by_contact(dispute, every)
     except Exception as exc:
         found.holes.append(f"Couldn't read the board: {_short(exc, 120)}")
+        _hub_evidence(config, dispute, found)
         return found
     finally:
         client.close()
@@ -6866,8 +6867,48 @@ def rebuttal_evidence(config: Config, dispute) -> "object":
     if trouble:
         found.holes.append(trouble)
 
+    _hub_evidence(config, dispute, found)
     found.timeline = _timeline(dispute, agent, found)
     return found
+
+
+def _hub_evidence(config: Config, dispute, found) -> None:
+    """The Lead Lab hub's dispute pack, into whatever is still empty: their
+    texts, a contract signed on the hub (with the signer's IP), the hub's own
+    delivery count. Never stops the rebuttal - a hub that can't be reached is
+    a hole named, not a failure."""
+    from .. import hub, rebuttal as rules_doc
+
+    if not (getattr(config.secrets, "hub_api_token", "") or "").strip():
+        return
+    try:
+        pack = hub.dispute_pack(config.secrets, arn=dispute.arn) if dispute.arn else None
+        if pack is None and dispute.customer_email:
+            pack = hub.dispute_pack(config.secrets, email=dispute.customer_email)
+    except hub.HubError as exc:
+        found.holes.append(f"Couldn't read the hub's record of this dispute: {_short(exc, 120)}")
+        return
+    except Exception as exc:  # noqa: BLE001 - the rest of the evidence still stands
+        found.holes.append(f"Couldn't read the hub's record of this dispute: {_short(exc, 120)}")
+        return
+    if not pack:
+        return
+    # The pack is the hub's customer; the dispute names one. Not the same
+    # email = not the same person, and nothing of theirs goes in.
+    theirs = str(((pack.get("customer") or {}).get("email")) or "").casefold()
+    asked = str(dispute.customer_email or "").casefold()
+    if theirs and asked and theirs != asked:
+        found.holes.append(f"The hub matched this payment to another email ({theirs}) than the alert's - "
+                           "nothing from the hub was used. A person checks who paid.")
+        return
+    had_contract = bool(found.contract or found.contract_pdf)
+    found.hub_used = rules_doc.from_hub(found, pack)
+    signed = rules_doc.hub_contract(pack)
+    if signed is not None and not had_contract and signed.get("pdf"):
+        pdf = hub.contract_pdf(signed["pdf"])
+        if pdf:
+            found.contract_pdf = pdf
+            found.contract_name = f"Signed-contract-{signed.get('id') or ''}.pdf"
 
 
 def client_cards(name: str, cards: list[dict]) -> list[dict]:
