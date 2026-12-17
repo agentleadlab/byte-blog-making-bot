@@ -12,6 +12,16 @@ import pytest
 
 from wilbyte import dailyops, trello
 
+#: Read before any fixture touches it: what Ryte actually runs with.
+SHIPPED_MAKE_SETUP_CARD = dailyops.MAKE_SETUP_CARD
+
+
+@pytest.fixture(autouse=True)
+def _whole_schedule(monkeypatch):
+    """These tests are about the schedule's shape, six o'clock step included;
+    the switch that keeps Ryte from making the setup card is tested below."""
+    monkeypatch.setattr(dailyops, "MAKE_SETUP_CARD", True)
+
 TODAY = date(2026, 8, 20)
 TOMORROW = date(2026, 8, 21)
 
@@ -5054,3 +5064,16 @@ def test_a_state_taken_off_is_ads_work():
                  "remove TX please for Kyle"):
         assert jobs.trello_ask_kind(config, said)[0] == "ads", said
     assert jobs.trello_ask_kind(config, "send the contract to Joe today")[0] == "general"
+
+
+def test_ryte_no_longer_makes_the_setup_card(monkeypatch):
+    """"make ryte stop doing that going forward" (17 Dec 2026) - the 6 AM
+    "Agent Setup Going Live …" card. Everything else still runs."""
+    from datetime import datetime
+
+    assert SHIPPED_MAKE_SETUP_CARD is False
+    monkeypatch.setattr(dailyops, "MAKE_SETUP_CARD", False)
+    thursday = datetime(2026, 12, 17, 18, 5)
+    due = dailyops.steps_due(thursday, set())
+    assert "make_setup" not in due
+    assert "to_today" in due and "to_quality_check" in due and "link_setup" in due

@@ -223,6 +223,12 @@ def move_named(text: str) -> str | None:
     return None
 
 
+#: Ryte making the "Agent Setup Going Live …" card at six each morning. Off
+#: (17 Dec 2026): "make ryte stop doing that going forward". The rest of the
+#: day still works with whatever setup card a person makes.
+MAKE_SETUP_CARD = False
+
+
 def steps_due(now, done_today: set[str]) -> list[str]:
     """Which of the day's steps should have happened by now and haven't.
 
@@ -242,6 +248,7 @@ def steps_due(now, done_today: set[str]) -> list[str]:
         if (now.hour, now.minute) >= (hour, minute) and step not in done_today
         and not (step in NIGHT_STEPS and now.hour >= CATCH_UP_UNTIL)
         and not (weekend and step in WEEKDAY_STEPS)
+        and not (step == "make_setup" and not MAKE_SETUP_CARD)
     ]
 
 
