@@ -2370,6 +2370,10 @@ async def handle_mention(bot: WilByteBot, message: discord.Message, *, untagged:
                 await _itinerary_calendar(responder, config, request.brief or "")
                 return
 
+            if request.action == "calendartext":
+                await _schedule_calendar(responder, config, request.brief or "")
+                return
+
             if request.action == "livemoved":
                 await _live_moved_now(responder, config)
                 return
@@ -10707,6 +10711,42 @@ async def live_moved_loop(bot: "WilByteBot") -> None:
         except asyncio.TimeoutError:
             pass
         _LIVE_MOVED_NOW.clear()
+
+
+async def _schedule_calendar(responder: Responder, config: Config, said: str) -> None:
+    """`@RYTE calendar` and a pasted schedule - a calendar file to import.
+    "how will ryte put this on calendar ... put on schedule please" (22 Dec)."""
+    import io
+
+    from .. import rytevoice, schedulecal
+
+    text = (said or "").strip()
+    if not re.search(r"\d", text):
+        await responder.send("Paste the schedule after it - `@RYTE calendar` then the dates, times and places, "
+                             "the way you'd text them.")
+        return
+    default_zone = config.schedule.timezone
+    today = datetime.now(ZoneInfo(default_zone)).date()
+    got = await asyncio.to_thread(rytevoice._ask_claude, config, schedulecal.SYSTEM,
+                                  schedulecal.prompt(text, today=today, zone=default_zone), schedulecal.TOOL,
+                                  max_tokens=8000)
+    events, zone, problems = schedulecal.read(got, default_zone=default_zone)
+    if not events:
+        await responder.send("⚠ No events I could put on a calendar."
+                             + ("\n" + "\n".join(problems) if problems else ""))
+        return
+    first, last = events[0].starts, events[-1].starts
+    name = f"Schedule {first:%b %-d} - {last:%b %-d %Y}" if first.year == last.year else \
+        f"Schedule {first:%b %-d %Y} - {last:%b %-d %Y}"
+    lines = [f"📅 **{len(events)} event(s)**, {first:%b %-d} to {last:%b %-d %Y}:"] + schedulecal.said(events, zone)
+    if problems:
+        lines.append("⚠ " + "\n⚠ ".join(problems))
+    lines.append("**To add them:** Google Calendar on a computer → ⚙️ Settings → Import & export → Import → pick "
+                 "the file → Import. On an iPhone or Mac, open the file and tap Add All.")
+    filename = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-") + ".ics"
+    await responder.send("\n".join(lines)[:1990],
+                         file=discord.File(io.BytesIO(schedulecal.ics(events, name=name).encode("utf-8")),
+                                           filename=filename))
 
 
 async def _itinerary_calendar(responder: Responder, config: Config, said: str) -> None:

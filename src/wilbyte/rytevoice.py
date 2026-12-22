@@ -62,7 +62,7 @@ def _client(config):
     return Anthropic(api_key=config.secrets.anthropic_api_key)
 
 
-def _ask_claude(config, system: str, user: str, tool: dict) -> dict | None:
+def _ask_claude(config, system: str, user: str, tool: dict, *, max_tokens: int = 900) -> dict | None:
     """One tool call to Claude - the careful model, then the quick one, each
     tried again when Claude's only busy. None when it couldn't be had."""
     from .bot.jobs import ORDER_MODEL, ORDER_READ_RETRY_WAITS, claude_busy
@@ -77,7 +77,7 @@ def _ask_claude(config, system: str, user: str, tool: dict) -> dict | None:
                 time.sleep(wait)
             try:
                 response = client.messages.create(
-                    model=model, max_tokens=900, system=system, tools=[tool],
+                    model=model, max_tokens=max_tokens, system=system, tools=[tool],
                     tool_choice={"type": "tool", "name": tool["name"]},
                     messages=[{"role": "user", "content": user}])
             except Exception as exc:
