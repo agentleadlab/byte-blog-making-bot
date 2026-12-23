@@ -11,10 +11,10 @@ change, and puts the saved list back on Friday. Item by item, so an option
 somebody adds in between is kept rather than wiped.
 
 Prices - the New Year sale (22 Dec 2026 to 2 Jan 2027), Franklin's table as written:
-- **fresh**: 30% off, Mortgage Protection 20% - $32 -> $22, $40 -> $28, $43 -> $34,
-  $45 -> $32, $60 -> $42.
-- **aged**: 30% off every tier, to the dollar - $9 -> $6, $8 -> $6, $7 -> $5, $6 -> $4,
-  $5 -> $4, $4 -> $3, $3 -> $2, and $1 -> $0.70.
+- **fresh**: a true 30% off, Mortgage Protection 20%, to the cent - $32 -> $22.40,
+  $40 -> $28.00, $43 -> $34.40, $45 -> $31.50, $60 -> $42.00.
+- **aged**: a true 30% off every tier - $9 -> $6.30, $8 -> $5.60, $7 -> $4.90,
+  $6 -> $4.20, $5 -> $3.50, $4 -> $2.80, $3 -> $2.10, $1 -> $0.70.
 - **SPANISH** options follow the same table ("Spanish IUL Plus $40 -> $28, aged
   Spanish IUL same as Aged IUL").
 A price not in the table is left alone and said. (Black Friday's table - 25-30%
@@ -44,9 +44,9 @@ APPLY_AT = datetime(2026, 11, 24, 1, 0, tzinfo=EASTERN)
 RESTORE_AT = datetime(2026, 11, 28, 0, 0, tzinfo=EASTERN)
 
 #: Fresh, regular price -> sale price, as Franklin wrote it.
-FRESH = {"32": "22", "40": "28", "43": "34", "45": "32", "60": "42"}
+FRESH = {"32": "22.40", "40": "28.00", "43": "34.40", "45": "31.50", "60": "42.00"}
 #: Aged, every tier, regular price -> sale price.
-AGED = {"9": "6", "8": "6", "7": "5", "6": "4", "5": "4", "4": "3", "3": "2", "1": "0.70"}
+AGED = {"9": "6.30", "8": "5.60", "7": "4.90", "6": "4.20", "5": "3.50", "4": "2.80", "3": "2.10", "1": "0.70"}
 
 _PRICE = re.compile(r"\$\s?(\d+(?:\.\d{1,2})?)")
 
@@ -256,11 +256,11 @@ def looks_on_sale(options: list[str]) -> bool:
 
     By the fresh prices only, and only the ones that can't be both: $32 is
     Veteran Widows' normal price and Veteran's sale price, so it says nothing.
-    On sale = a sale-only price ($22, $34 ...) and no regular-only one ($40,
-    $45 ...)."""
+    On sale = a sale-only price ($22.40, $34.40 ...) and no regular-only one
+    ($40, $45 ...)."""
     fresh = {_key(_price(one)) for one in options if _price(one) and "aged" not in one.casefold()}
-    sale_only = set(FRESH.values()) - set(FRESH)
-    regular_only = set(FRESH) - set(FRESH.values())
+    sale = {_key(one) for one in FRESH.values()}
+    sale_only, regular_only = sale - set(FRESH), set(FRESH) - sale
     return bool(fresh & sale_only) and not (fresh & regular_only)
 
 
