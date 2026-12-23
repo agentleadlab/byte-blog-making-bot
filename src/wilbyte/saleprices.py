@@ -69,7 +69,7 @@ def sale_text(option: str) -> tuple[str | None, str]:
         return None, ("no price in it" if not prices else "more than one price in it")
     was = prices[0]
     said = option.casefold()
-    if "spanish" in said and not any(one in said for one in SPANISH_ON_SALE):
+    if _not_in_sale(option):
         return None, "this Spanish product isn't in the sale"
     kind, table = ("aged", AGED) if "aged" in said else ("fresh", FRESH)
     key = _key(was)
@@ -78,6 +78,13 @@ def sale_text(option: str) -> tuple[str | None, str]:
     now = table[key]
     match = _PRICE.search(option)
     return option[:match.start(1)] + now + option[match.end(1):], ""
+
+
+def _not_in_sale(option: str) -> bool:
+    """A product the sale leaves alone whatever its price - Spanish Final
+    Expense keeps its $32 while Veteran Widows' $32 goes to $22.40."""
+    said = (option or "").casefold()
+    return "spanish" in said and not any(one in said for one in SPANISH_ON_SALE)
 
 
 def _key(price: str) -> str:
@@ -265,7 +272,8 @@ def looks_on_sale(options: list[str]) -> bool:
     Veteran Widows' normal price and Veteran's sale price, so it says nothing.
     On sale = a sale-only price ($22.40, $34.40 ...) and no regular-only one
     ($40, $45 ...)."""
-    fresh = {_key(_price(one)) for one in options if _price(one) and "aged" not in one.casefold()}
+    fresh = {_key(_price(one)) for one in options
+             if _price(one) and "aged" not in one.casefold() and not _not_in_sale(one)}
     sale = {_key(one) for one in FRESH.values()}
     sale_only, regular_only = sale - set(FRESH), set(FRESH) - sale
     return bool(fresh & sale_only) and not (fresh & regular_only)

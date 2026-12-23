@@ -55,6 +55,10 @@ def test_on_sale_is_told_apart_from_regular_prices():
     assert not saleprices.looks_on_sale(regular)
     planned, _ = saleprices.plan(regular)
     assert saleprices.looks_on_sale(planned)
+    # Spanish Final Expense keeps its normal $32 through the sale - it mustn't hide that the rest is on sale.
+    with_fex = regular + ["SPANISH Text-Verified Final Expense Leads [FRESH - $32/Lead]"]
+    assert not saleprices.looks_on_sale(with_fex)
+    assert saleprices.looks_on_sale(saleprices.plan(with_fex)[0])
 
 
 def test_clock():
