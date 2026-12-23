@@ -15,8 +15,10 @@ Prices - the New Year sale (22 Dec 2026 to 2 Jan 2027), Franklin's table as writ
   $40 -> $28.00, $43 -> $34.40, $45 -> $31.50, $60 -> $42.00.
 - **aged**: a true 30% off every tier - $9 -> $6.30, $8 -> $5.60, $7 -> $4.90,
   $6 -> $4.20, $5 -> $3.50, $4 -> $2.80, $3 -> $2.10, $1 -> $0.70.
-- **SPANISH** options follow the same table ("Spanish IUL Plus $40 -> $28, aged
-  Spanish IUL same as Aged IUL").
+- **SPANISH**: only Spanish IUL, fresh and aged, at the same prices ("Spanish IUL
+  Plus $40 -> $28, aged Spanish IUL same as Aged IUL"). Every other Spanish option
+  - Spanish Final Expense - keeps its price: "the prices are just this, not more
+  spanish fex or anything".
 A price not in the table is left alone and said. (Black Friday's table - 25-30%
 off fresh, half off aged, 10% off Spanish - is in git history before this.)
 """
@@ -45,6 +47,8 @@ RESTORE_AT = datetime(2026, 11, 28, 0, 0, tzinfo=EASTERN)
 
 #: Fresh, regular price -> sale price, as Franklin wrote it.
 FRESH = {"32": "22.40", "40": "28.00", "43": "34.40", "45": "31.50", "60": "42.00"}
+#: The Spanish products in the sale - the rest of the Spanish ones keep their price.
+SPANISH_ON_SALE = ("iul",)
 #: Aged, every tier, regular price -> sale price.
 AGED = {"9": "6.30", "8": "5.60", "7": "4.90", "6": "4.20", "5": "3.50", "4": "2.80", "3": "2.10", "1": "0.70"}
 
@@ -64,7 +68,10 @@ def sale_text(option: str) -> tuple[str | None, str]:
     if len(prices) != 1:
         return None, ("no price in it" if not prices else "more than one price in it")
     was = prices[0]
-    kind, table = ("aged", AGED) if "aged" in option.casefold() else ("fresh", FRESH)
+    said = option.casefold()
+    if "spanish" in said and not any(one in said for one in SPANISH_ON_SALE):
+        return None, "this Spanish product isn't in the sale"
+    kind, table = ("aged", AGED) if "aged" in said else ("fresh", FRESH)
     key = _key(was)
     if key not in table:
         return None, f"{kind} ${was} isn't in the sale table"

@@ -25,10 +25,12 @@ def test_franklins_table():
         "Final Expense [FRESH - $28/Lead]",                  # $28 isn't on the list: left alone
         "Aged Veteran - 180+ days [AGED - $0.70/Lead]",
         "Aged IUL [AGED - $4.90/Lead]",
-        "SPANISH Mortgage [FRESH - $34.40/Lead]",
-        "SPANISH Aged [AGED - $6.30/Lead]",
+        "SPANISH Mortgage [FRESH - $43/Lead]",               # not Spanish IUL: not in the sale
+        "SPANISH Aged [AGED - $9/Lead]",
     ]
-    assert left == ["Final Expense [FRESH - $28/Lead] - fresh $28 isn't in the sale table"]
+    assert left == ["Final Expense [FRESH - $28/Lead] - fresh $28 isn't in the sale table",
+                    "SPANISH Mortgage [FRESH - $43/Lead] - this Spanish product isn't in the sale",
+                    "SPANISH Aged [AGED - $9/Lead] - this Spanish product isn't in the sale"]
     for was, now in (("32", "22.40"), ("40", "28.00"), ("43", "34.40"), ("45", "31.50"), ("60", "42.00"),
                      ("45.00", "31.50")):
         assert saleprices.sale_text(f"X [FRESH - ${was}/Lead]")[0] == f"X [FRESH - ${now}/Lead]", was
@@ -36,6 +38,11 @@ def test_franklins_table():
                      ("3", "2.10"), ("1", "0.70"), ("1.00", "0.70")):
         assert saleprices.sale_text(f"Aged X [AGED - ${was}/Lead]")[0] == f"Aged X [AGED - ${now}/Lead]", was
     assert saleprices.sale_text("SPANISH IUL Plus [FRESH - $40/Lead]")[0] == "SPANISH IUL Plus [FRESH - $28.00/Lead]"
+    # "the prices are just this, not more spanish fex or anything" - only Spanish IUL is in the sale.
+    assert saleprices.sale_text("SPANISH Text-Verified IUL Leads [FRESH - $40/Lead]")[0].endswith("$28.00/Lead]")
+    assert saleprices.sale_text("SPANISH Aged IUL - 30-90 days [AGED - $8/Lead]")[0].endswith("$5.60/Lead]")
+    fex = saleprices.sale_text("SPANISH Text-Verified Final Expense Leads [FRESH - $32/Lead]")
+    assert fex == (None, "this Spanish product isn't in the sale")
     assert saleprices.sale_text("Odd [FRESH - $99/Lead]")[0] is None
     assert saleprices.sale_text("Aged Odd [AGED - $12/Lead]")[1] == "aged $12 isn't in the sale table"
 
