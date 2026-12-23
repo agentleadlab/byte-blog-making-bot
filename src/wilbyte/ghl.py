@@ -49,6 +49,9 @@ POST_FIELDS = {
 # publishing; they were wrong, and one of them writes to a real field GHL
 # keeps for itself.
 SCHEDULE_FIELD = "publishedAt"
+#: And for a SCHEDULED post, GHL now also wants the moment here (422 without it,
+#: from 23 Dec 2026): "scheduledAt is required to schedule a blog post".
+SCHEDULED_AT_FIELD = "scheduledAt"
 
 # The Blogs API rejects any page size over 50 with a 422.
 MAX_PAGE = 50
@@ -426,15 +429,30 @@ class GHLClient:
     # ------------------------------------------------------------- posts
 
     def create_post(self, payload: dict[str, Any]) -> dict[str, Any]:
-        data = self._request("POST", "/blogs/posts", json=payload)
+        data = self._request("POST", "/blogs/posts", json=with_schedule(payload))
         return data.get("data") or data
 
     def update_post(self, post_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        data = self._request("PUT", f"/blogs/posts/{post_id}", json=payload)
+        data = self._request("PUT", f"/blogs/posts/{post_id}", json=with_schedule(payload))
         return data.get("data") or data
 
 
 # --------------------------------------------------------------- payload build
+
+
+def with_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+    """The body as GHL now wants it: a SCHEDULED post carries its moment in
+    `scheduledAt` too ("scheduledAt is required to schedule a blog post", 422,
+    23 Dec 2026) - the same moment as `publishedAt`. Anything not scheduled
+    goes without `scheduledAt`, so a post dropped to draft isn't left half
+    scheduled. Done here, where every post is sent, rather than at each of the
+    places that schedule, move or re-date one."""
+    out = dict(payload)
+    if out.get(POST_FIELDS["status"]) == STATUS_SCHEDULED and out.get(SCHEDULE_FIELD):
+        out[SCHEDULED_AT_FIELD] = out[SCHEDULE_FIELD]
+    else:
+        out.pop(SCHEDULED_AT_FIELD, None)
+    return out
 
 
 def build_post_payload(
