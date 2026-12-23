@@ -17,19 +17,37 @@ ORIGINAL = [
 
 
 def test_franklins_table():
+    """The New Year sale (22 Dec): fresh 30% off, Mortgage 20%; aged 30% off every tier, $1 -> $0.70;
+    Spanish the same."""
     planned, left = saleprices.plan(ORIGINAL)
     assert planned == [
-        "Text-Verified Veteran Leads [FRESH - $33.75/Lead]",
-        "Text-Verified Mortgage Leads [FRESH - $32.25/Lead]",
-        "Final Expense [FRESH - $19.60/Lead]",
-        "Aged Veteran - 180+ days [AGED - $0.50/Lead]",
-        "Aged IUL [AGED - $3.50/Lead]",
-        "SPANISH Mortgage [FRESH - $38.70/Lead]",
-        "SPANISH Aged [AGED - $8.10/Lead]",
+        "Text-Verified Veteran Leads [FRESH - $32/Lead]",
+        "Text-Verified Mortgage Leads [FRESH - $34/Lead]",
+        "Final Expense [FRESH - $28/Lead]",                  # $28 isn't on the list: left alone
+        "Aged Veteran - 180+ days [AGED - $0.70/Lead]",
+        "Aged IUL [AGED - $5/Lead]",
+        "SPANISH Mortgage [FRESH - $34/Lead]",
+        "SPANISH Aged [AGED - $6/Lead]",
     ]
-    assert left == []
-    assert saleprices.sale_text("Aged [AGED - $8/Lead]")[0] == "Aged [AGED - $4/Lead]"
+    assert left == ["Final Expense [FRESH - $28/Lead] - fresh $28 isn't in the sale table"]
+    for was, now in (("32", "22"), ("40", "28"), ("43", "34"), ("45", "32"), ("60", "42"), ("45.00", "32")):
+        assert saleprices.sale_text(f"X [FRESH - ${was}/Lead]")[0] == f"X [FRESH - ${now}/Lead]", was
+    for was, now in (("9", "6"), ("8", "6"), ("7", "5"), ("6", "4"), ("5", "4"), ("4", "3"), ("3", "2"),
+                     ("1", "0.70"), ("1.00", "0.70")):
+        assert saleprices.sale_text(f"Aged X [AGED - ${was}/Lead]")[0] == f"Aged X [AGED - ${now}/Lead]", was
+    assert saleprices.sale_text("SPANISH IUL Plus [FRESH - $40/Lead]")[0] == "SPANISH IUL Plus [FRESH - $28/Lead]"
     assert saleprices.sale_text("Odd [FRESH - $99/Lead]")[0] is None
+    assert saleprices.sale_text("Aged Odd [AGED - $12/Lead]")[1] == "aged $12 isn't in the sale table"
+
+
+def test_on_sale_is_told_apart_from_regular_prices():
+    """$32 is Veteran Widows' normal price and Veteran's sale price: the normal list mustn't read as on sale."""
+    regular = ["Veteran Widows [FRESH - $32/Lead]", "IUL Plus [FRESH - $40/Lead]", "Mortgage [FRESH - $43/Lead]",
+               "Veteran [FRESH - $45/Lead]", "Trucker IUL [FRESH - $60/Lead]", "Final Expense [FRESH - $28/Lead]",
+               "Aged Veteran [AGED - $7/Lead]"]
+    assert not saleprices.looks_on_sale(regular)
+    planned, _ = saleprices.plan(regular)
+    assert saleprices.looks_on_sale(planned)
 
 
 def test_clock():
@@ -104,7 +122,7 @@ def test_on_and_back_touches_only_that_field(monkeypatch):
     # Somebody adds an option during the sale: it's kept, not wiped.
     worked, said = client._sale_change(config, "on")
     assert worked, said
-    assert fake.fields["f1"]["picklistOptions"][0].endswith("$33.75/Lead]")
+    assert fake.fields["f1"]["picklistOptions"][0].endswith("$32/Lead]")
     fake.fields["f1"]["picklistOptions"].append("New Product [FRESH - $50/Lead]")
 
     worked, said = client._sale_change(config, "off")
@@ -140,7 +158,7 @@ def test_renamed_during_the_sale_still_goes_back():
                 "SPANISH Text-Verified IUL Leads [FRESH - $40/Lead]"]
     planned, _ = saleprices.plan(original)
     now = list(planned)
-    now[1] = "Text-Verified IUL Plus Leads [FRESH - $28.00/Lead]"
+    now[1] = "Text-Verified IUL Plus Leads [FRESH - $28/Lead]"
     back = saleprices.swap(now, planned, original)
     assert back == ["Text-Verified IUL Standard Leads [FRESH - $28/Lead]",
                     "Text-Verified IUL Plus Leads [FRESH - $40/Lead]",
@@ -159,10 +177,11 @@ def test_friday_with_a_renamed_option(monkeypatch):
     config = _wired(monkeypatch, fake)
     client._sale_snapshot(config)
     assert client._sale_change(config, "on")[0]
-    fake.fields["f1"]["picklistOptions"][2] = "Final Expense Plus [FRESH - $19.60/Lead]"
+    # Veteran is on sale at $32 this time (Final Expense $28 isn't on the list, so it never changed).
+    fake.fields["f1"]["picklistOptions"][0] = "Text-Verified Veteran Plus Leads [FRESH - $32/Lead]"
     worked, said = client._sale_change(config, "off")
     assert worked, said
-    assert fake.fields["f1"]["picklistOptions"][2] == "Final Expense Plus [FRESH - $28/Lead]"
+    assert fake.fields["f1"]["picklistOptions"][0] == "Text-Verified Veteran Plus Leads [FRESH - $45/Lead]"
     assert "Renamed since" in said and "added after" not in said
 
 

@@ -10,11 +10,15 @@ anything, changes only the price in each, reads the field back after every
 change, and puts the saved list back on Friday. Item by item, so an option
 somebody adds in between is kept rather than wiped.
 
-Prices:
-- **fresh** (English): Franklin's table, as written - $43 and $45 are 25% off,
-  the rest 30%. A fresh price not in the table is left alone and said.
-- **aged** (English): half of whatever it says.
-- anything with **SPANISH** in it, fresh or aged: 10% off.
+Prices - the New Year sale (22 Dec 2026 to 2 Jan 2027), Franklin's table as written:
+- **fresh**: 30% off, Mortgage Protection 20% - $32 -> $22, $40 -> $28, $43 -> $34,
+  $45 -> $32, $60 -> $42.
+- **aged**: 30% off every tier, to the dollar - $9 -> $6, $8 -> $6, $7 -> $5, $6 -> $4,
+  $5 -> $4, $4 -> $3, $3 -> $2, and $1 -> $0.70.
+- **SPANISH** options follow the same table ("Spanish IUL Plus $40 -> $28, aged
+  Spanish IUL same as Aged IUL").
+A price not in the table is left alone and said. (Black Friday's table - 25-30%
+off fresh, half off aged, 10% off Spanish - is in git history before this.)
 """
 
 from __future__ import annotations
@@ -39,8 +43,10 @@ EASTERN = ZoneInfo("America/New_York")
 APPLY_AT = datetime(2026, 11, 24, 1, 0, tzinfo=EASTERN)
 RESTORE_AT = datetime(2026, 11, 28, 0, 0, tzinfo=EASTERN)
 
-#: English fresh, as Franklin wrote it.
-FRESH = {"28": "19.60", "32": "22.40", "40": "28.00", "43": "32.25", "45": "33.75", "52": "36.40", "60": "42.00"}
+#: Fresh, regular price -> sale price, as Franklin wrote it.
+FRESH = {"32": "22", "40": "28", "43": "34", "45": "32", "60": "42"}
+#: Aged, every tier, regular price -> sale price.
+AGED = {"9": "6", "8": "6", "7": "5", "6": "4", "5": "4", "4": "3", "3": "2", "1": "0.70"}
 
 _PRICE = re.compile(r"\$\s?(\d+(?:\.\d{1,2})?)")
 
@@ -58,18 +64,22 @@ def sale_text(option: str) -> tuple[str | None, str]:
     if len(prices) != 1:
         return None, ("no price in it" if not prices else "more than one price in it")
     was = prices[0]
-    said = option.casefold()
-    if "spanish" in said:
-        now = _money(Decimal(was) * Decimal("0.9"), whole_if_even=False)
-    elif "aged" in said:
-        now = _money(Decimal(was) / 2, whole_if_even=True)
-    else:
-        key = was[:-3] if was.endswith(".00") else was
-        if key not in FRESH:
-            return None, f"fresh ${was} isn't in the sale table"
-        now = FRESH[key]
+    kind, table = ("aged", AGED) if "aged" in option.casefold() else ("fresh", FRESH)
+    key = _key(was)
+    if key not in table:
+        return None, f"{kind} ${was} isn't in the sale table"
+    now = table[key]
     match = _PRICE.search(option)
     return option[:match.start(1)] + now + option[match.end(1):], ""
+
+
+def _key(price: str) -> str:
+    """"45", "45.00" and "45.0" are one price; "0.70" stays as it is."""
+    try:
+        value = Decimal(str(price))
+    except Exception:
+        return str(price)
+    return str(int(value)) if value == value.to_integral_value() else f"{value:.2f}"
 
 
 def plan(options: list[str]) -> tuple[list[str], list[str]]:
@@ -242,9 +252,16 @@ def new_round(held: dict) -> dict:
 
 
 def looks_on_sale(options: list[str]) -> bool:
-    """Already at sale prices - so not a list to restore to."""
-    sale = {f"${one}" for one in FRESH.values()}
-    return any(price in option for option in options for price in sale)
+    """Already at sale prices - so not a list to restore to.
+
+    By the fresh prices only, and only the ones that can't be both: $32 is
+    Veteran Widows' normal price and Veteran's sale price, so it says nothing.
+    On sale = a sale-only price ($22, $34 ...) and no regular-only one ($40,
+    $45 ...)."""
+    fresh = {_key(_price(one)) for one in options if _price(one) and "aged" not in one.casefold()}
+    sale_only = set(FRESH.values()) - set(FRESH)
+    regular_only = set(FRESH) - set(FRESH.values())
+    return bool(fresh & sale_only) and not (fresh & regular_only)
 
 
 # ------------------------------------------------------------------- GHL
