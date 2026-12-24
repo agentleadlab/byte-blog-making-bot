@@ -5946,6 +5946,31 @@ async def _clear_out_one(
         # how a picture ends up in the wrong folder with nobody told.
         if picture and trouble:
             kept += [f"-# {one}" for one in trouble]
+    # The photos and files themselves, into the same folder - "i want him to
+    # just save the photo". Downloaded now, while Discord still hands them
+    # over; once the channel is gone, so is every link to them.
+    unsaved = []
+    for number, (where, original, url) in enumerate(
+        clearout.files_to_keep(groups), start=len(groups) + 1
+    ):
+        def save(url=url, original=original, number=number):
+            return jobs.keep_the_file(
+                config, url,
+                clearout.file_name(plan, when=today, order=number, original=original),
+                into=clearout.their_folder(plan),
+            )
+
+        filed, trouble = await asyncio.to_thread(save)
+        if not filed:
+            filed, trouble = await asyncio.to_thread(save)
+        if not filed:
+            unsaved.append(original)
+        kept.append(
+            f"✅ 📎 {original} → <{filed}>" if filed
+            else f"⚠ 📎 {original} — " + "; ".join(trouble)
+        )
+        if filed and trouble:
+            kept += [f"-# {one}" for one in trouble]
     # Already small print - "-# -# Read 20 new message(s)" was the marker twice.
     kept += [one if one.startswith("-#") else f"-# {one}" for one in looked]
 
@@ -5978,6 +6003,18 @@ async def _clear_out_one(
             + " didn't reach Drive, and on my own I don't delete a channel "
             "without its picture kept. Fix Drive, then run it again — or "
             f"`@RYTE clearout {name}` to do it yourself."
+        )
+        return "trouble"
+
+    if unsaved:
+        # Kept whoever pressed the button. A photo that never reached Drive
+        # is one that goes with the channel, and there is no getting it back.
+        await responder.send(
+            "\n".join(kept)
+            + "\n\n**Nothing deleted.** " + ", ".join(unsaved)
+            + (" wasn't" if len(unsaved) == 1 else " weren't")
+            + " saved to Drive, and the channel is the only copy. Run it again "
+            "once Drive is working."
         )
         return "trouble"
 
@@ -7382,6 +7419,11 @@ def _as_said(message, where: str):
         mentions=tuple(
             str(getattr(one, "id", "")) for one in getattr(message, "mentions", None) or []
             if getattr(one, "id", None) is not None
+        ),
+        files=tuple(
+            (str(getattr(one, "filename", "") or "file"), str(getattr(one, "url", "") or ""))
+            for one in getattr(message, "attachments", []) or []
+            if getattr(one, "url", None)
         ),
     )
 

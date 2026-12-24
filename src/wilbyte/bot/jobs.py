@@ -7635,6 +7635,63 @@ def keep_the_picture(
     return got.link(), trouble
 
 
+#: The biggest photo or file downloaded for keeping. Discord's own limit is
+#: well under it; this is only so a broken link can't fill the Mac's disk.
+MOST_FILE_BYTES = 200 * 1024 * 1024
+
+
+def keep_the_file(
+    config: Config, url: str, called: str, *, into: str = "",
+) -> tuple[str, list[str]]:
+    """Download one photo or file from Discord and put it in Drive. (link, problems).
+
+    The file itself, not its link. Discord's links to attachments stop
+    working after a while, and once the channel is deleted there is nowhere
+    to get a fresh one - a saved link would be a dead one by spring.
+    """
+    import tempfile
+
+    import httpx
+
+    from .. import drive
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / (re.sub(r"[^\w.-]+", "_", called)[-120:] or "file")
+        try:
+            size = 0
+            with httpx.stream("GET", url, follow_redirects=True, timeout=60) as got:
+                got.raise_for_status()
+                with path.open("wb") as out:
+                    for chunk in got.iter_bytes():
+                        size += len(chunk)
+                        if size > MOST_FILE_BYTES:
+                            return "", ["Too big to download (over 200 MB)."]
+                        out.write(chunk)
+        except Exception as exc:
+            return "", [f"Couldn't download it from Discord: {_short(exc, 140)}"]
+        if not size:
+            return "", ["Discord sent back an empty file."]
+
+        trouble = []
+        try:
+            with drive.open_drive(config.secrets) as uploading:
+                theirs = ""
+                if into:
+                    try:
+                        theirs = uploading.folder_named(into)
+                    except Exception as exc:
+                        trouble.append(
+                            f"Couldn't make their folder, so this went in the "
+                            f"top one: {_short(exc, 120)}"
+                        )
+                put = uploading.put(path, name=called, into=theirs)
+        except drive.DriveError as exc:
+            return "", [str(exc)]
+        except Exception as exc:
+            return "", [f"Couldn't upload to Drive: {_short(exc, 140)}"]
+    return put.link(), trouble
+
+
 #: Wide enough that a line of conversation is not wrapped into noise, and the
 #: height is whatever the messages come to.
 PICTURE_WIDTH = 900

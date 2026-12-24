@@ -13,6 +13,7 @@ from wilbyte.bot import client as _client
 #: one that finds everything fine - the tests about the checks call this.
 REAL_CHECK = _client._check_my_work
 REAL_PICTURE = _client.jobs.keep_the_picture
+REAL_FILE = _client.jobs.keep_the_file
 
 
 @pytest.fixture(autouse=True)
@@ -420,7 +421,8 @@ def _closing(monkeypatch, *, says, tab="ALL CLIENTS", picture="https://drive/p.p
              name="Jay Rodriguez", called="jay-rodriguez", member=True,
              on_card="https://sheet", in_channel="", rows=None, unread=False,
              welcomed=True, checks=None, auto=False, twin=False, target=None,
-             ordering=(True, "No order card for them in the last 60 days"), drawn=None):
+             ordering=(True, "No order card for them in the last 60 days"), drawn=None,
+             files=(), filed=None):
     """One `@RYTE clearout <name>`, with the board, Drive and buttons stubbed.
     `checks` is what RYTE's look at its own work finds - all fine unless said.
     `twin` adds a second channel of the same name (id 12, kept as
@@ -459,7 +461,8 @@ def _closing(monkeypatch, *, says, tab="ALL CLIENTS", picture="https://drive/p.p
                                  mentions=("7",))] if welcomed else []
         if not in_channel:
             return welcome, []
-        return welcome + [clearout.Said(who="bot", when="May 24", text=in_channel)], []
+        return welcome + [clearout.Said(who="bot", when="May 24", text=in_channel,
+                                        files=tuple(files), attachments=len(files))], []
 
     monkeypatch.setattr(bot_client, "_last_said", said_in_there)
 
@@ -485,6 +488,16 @@ def _closing(monkeypatch, *, says, tab="ALL CLIENTS", picture="https://drive/p.p
 
     if drawn is not None or bot_client.jobs.keep_the_picture is REAL_PICTURE:
         monkeypatch.setattr(bot_client.jobs, "keep_the_picture", photographing)
+    # `filed`: whether the photos and files reach Drive. Never the real
+    # download in a test.
+    if filed is not None or bot_client.jobs.keep_the_file is REAL_FILE:
+        monkeypatch.setattr(
+            bot_client.jobs, "keep_the_file",
+            lambda config, url, called, **kw: (
+                ("https://drive/f", []) if filed is not False
+                else ("", ["Discord said 404"])
+            ),
+        )
     if not picture:
         async def refuse(content=None, **kw):
             raise RuntimeError("Discord said no")
@@ -4715,3 +4728,124 @@ def test_no_leads_or_messages_for_20_days_is_quiet():
     assert jobs.quiet_check(now - timedelta(days=21), now)[0] is True
     went, said = jobs.quiet_check(now - timedelta(days=12), now)
     assert went is False and "under 20 days" in said
+
+
+# --------------- the photos themselves
+
+
+def test_photos_are_saved_into_their_folder_before_the_delete(monkeypatch):
+    """"i want him to just save the photo" - the file itself, in their folder,
+    named after them, numbered after the pictures."""
+    saved = []
+
+    def saving(config, url, called, *, into=""):
+        saved.append((url, called, into))
+        return "https://drive.google.com/file/d/photo", []
+
+    monkeypatch.setattr(
+        __import__("wilbyte.bot.jobs", fromlist=["x"]), "keep_the_file", saving,
+    )
+    _guild, channel, said, _buttons = _closing(
+        monkeypatch, says=[True, True], in_channel="here's my license",
+        files=[("license.jpg", "https://cdn.discordapp.com/a/license.jpg")],
+    )
+
+    assert channel.deleted is True
+    assert saved and saved[0][0] == "https://cdn.discordapp.com/a/license.jpg"
+    assert saved[0][1].endswith("license.jpg") and "Jay Rodriguez" in saved[0][1]
+    assert saved[0][2] == "Jay Rodriguez"
+    assert "https://drive.google.com/file/d/photo" in "\n".join(said)
+
+
+def test_a_photo_that_would_not_save_keeps_the_channel(monkeypatch):
+    """Unlike a picture of the conversation, a lost photo can't be redrawn
+    from anywhere - the channel stays until it is kept."""
+    _guild, channel, said, _buttons = _closing(
+        monkeypatch, says=[True, True], in_channel="here's my license",
+        files=[("license.jpg", "https://cdn.discordapp.com/a/license.jpg")], filed=False,
+    )
+
+    assert channel.deleted is not True
+    text = "\n".join(said)
+    assert "Nothing deleted" in text and "license.jpg" in text
+
+
+def test_files_to_keep_are_the_ones_in_the_pictures():
+    groups = [
+        ("jay-rodriguez", [
+            clearout.Said(who="Jay", when="", text="a", files=(("a.png", "https://x/a.png"),)),
+            clearout.Said(who="Jay", when="", text="b"),
+        ]),
+        ("ring-da-bell", [
+            clearout.Said(who="Jay", when="", text="sale!",
+                          files=(("sale.jpg", "https://x/s.jpg"), ("no-link", ""))),
+        ]),
+    ]
+
+    assert clearout.files_to_keep(groups) == [
+        ("jay-rodriguez", "a.png", "https://x/a.png"),
+        ("ring-da-bell", "sale.jpg", "https://x/s.jpg"),
+    ]
+
+
+def test_a_saved_file_keeps_its_ending():
+    from datetime import datetime
+
+    plan = clearout.Plan(name="Jay Rodriguez")
+    called = clearout.file_name(plan, when=datetime(2026, 12, 24), order=3,
+                                original="IMG 0042 (1).HEIC")
+
+    assert called == "3 — Jay Rodriguez — 2026-12-24 — IMG 0042 1.HEIC"
+
+
+def test_the_message_carries_its_files():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    from wilbyte.bot import client as bot_client
+
+    message = SimpleNamespace(
+        author=SimpleNamespace(display_name="Jay", bot=False, id=7, display_avatar=None),
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc), content="look",
+        attachments=[SimpleNamespace(filename="card.png", url="https://cdn/card.png")],
+        mentions=[], reactions=[], embeds=[], message_snapshots=[],
+    )
+    one = bot_client._as_said(message, "jay")
+
+    assert one.attachments == 1 and one.files == (("card.png", "https://cdn/card.png"),)
+
+
+def test_keep_the_file_downloads_the_file_not_the_link(monkeypatch):
+    """Discord's links expire, so what reaches Drive is the bytes."""
+    import contextlib
+
+    import httpx
+
+    from wilbyte import drive
+    from wilbyte.bot import jobs
+
+    class Got:
+        def raise_for_status(self):
+            pass
+
+        def iter_bytes(self):
+            yield b"\x89PNG photo"
+
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: contextlib.nullcontext(Got()))
+    uploaded = {}
+
+    class Uploading:
+        def folder_named(self, name):
+            return "folder-" + name
+
+        def put(self, path, *, name="", into=""):
+            uploaded.update(bytes=path.read_bytes(), name=name, into=into)
+            return SimpleNamespace(link=lambda: "https://drive/f/1")
+
+    monkeypatch.setattr(drive, "open_drive", lambda secrets: contextlib.nullcontext(Uploading()))
+    config = SimpleNamespace(secrets=None)
+
+    link, trouble = jobs.keep_the_file(config, "https://cdn/x.png", "2 — Jay — x.png", into="Jay")
+
+    assert (link, trouble) == ("https://drive/f/1", [])
+    assert uploaded == {"bytes": b"\x89PNG photo", "name": "2 — Jay — x.png", "into": "folder-Jay"}

@@ -128,6 +128,11 @@ class Said:
     #: client actually is without going by names at all.
     author_id: str = ""
     mentions: tuple = ()
+    #: The photos and files on it, as (file name, url) pairs. Counted on the
+    #: picture, and downloaded into their folder before the channel goes -
+    #: "i want him to just save the photo". A picture that says "2
+    #: attachments" is a note that something existed, not a copy of it.
+    files: tuple = ()
 
 
 @dataclass
@@ -764,6 +769,33 @@ def picture_name(
         said = ""
     parts = ([str(order)] if order else []) + [safe] + ([said] if said else [])
     return " — ".join(parts) + f" — {when:%Y-%m-%d}.png"
+
+
+def files_to_keep(groups: list) -> list:
+    """Every photo and file in what is being photographed. [(channel, name, url)].
+
+    The same messages as the pictures, so what the picture says was attached
+    is exactly what ends up saved beside it - no more, no fewer.
+    """
+    found = []
+    for where, said in groups:
+        for one in said:
+            for name, url in getattr(one, "files", ()) or ():
+                if url:
+                    found.append((where, str(name or "file"), str(url)))
+    return found
+
+
+def file_name(plan: Plan, *, when: datetime, order: int, original: str) -> str:
+    """What a saved photo or file is called in Drive.
+
+    Numbered after the pictures so the folder reads in order, with their name
+    on it for the same reason the pictures have it, and the name it was sent
+    under kept at the end - its ending is what tells Drive it is a photo.
+    """
+    safe = re.sub(r"[^\w .-]+", "", plan.name).strip() or "agent"
+    kept = re.sub(r"[^\w .-]+", "", str(original or "")).strip(" .") or "file"
+    return f"{order} — {safe} — {when:%Y-%m-%d} — {kept}"
 
 
 #: The colours of the real thing, sampled off a screenshot of the channel
