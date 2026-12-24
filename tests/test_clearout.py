@@ -638,8 +638,8 @@ def quiet_channel(name, *, days=None, category="", used=True):
 @pytest.mark.parametrize(
     "typed, days",
     [
-        ("", 35),
-        ("quiet", 35),
+        ("", 20),
+        ("quiet", 20),
         ("3 months", 90),
         ("3months", 90),
         ("1 month", 30),
@@ -654,12 +654,14 @@ def test_how_long_back_however_it_is_typed(typed, days):
 
 def test_nothing_typed_gives_the_answer_rather_than_a_question():
     """`@RYTE quiet` on its own is the common case and must just work."""
-    assert clearout.how_far_back("") == clearout.QUIET_DAYS == 35
+    assert clearout.how_far_back("") == clearout.QUIET_DAYS == 20
 
 
-@pytest.mark.parametrize("typed, days", [("", 35), ("2 weeks", 35), ("10 days", 35), ("2 months", 60)])
-def test_a_quiet_run_never_goes_under_35_days(typed, days):
-    """"35 days quiet, just dont do below 35 days"."""
+@pytest.mark.parametrize("typed, days", [("", 20), ("2 weeks", 20), ("10 days", 20), ("3 weeks", 21),
+                                         ("2 months", 60)])
+def test_a_quiet_run_never_goes_under_20_days(typed, days):
+    """"havent ordered for more than 20 days and havent recieved leads more than 20 days" (24 Dec 2026;
+    it was 35)."""
     assert clearout.quiet_days(typed) == days
 
 
@@ -4695,3 +4697,21 @@ def test_an_order_card_older_than_35_days_doesnt_keep_the_channel(monkeypatch):
     assert jobs.recent_order(None, "charles-sellers-vet", now=now)[0] is True
     monkeypatch.setattr(jobs, "_board_for_a_while", lambda config: [card(20)])
     assert jobs.recent_order(None, "charles-sellers-vet", now=now)[0] is False
+    # 20 days from 24 Dec 2026: an order 25 days back no longer keeps them; 15 days back does.
+    monkeypatch.setattr(jobs, "_board_for_a_while", lambda config: [card(25)])
+    assert jobs.recent_order(None, "charles-sellers-vet", now=now)[0] is True
+    monkeypatch.setattr(jobs, "_board_for_a_while", lambda config: [card(15)])
+    assert jobs.recent_order(None, "charles-sellers-vet", now=now)[0] is False
+
+
+
+def test_no_leads_or_messages_for_20_days_is_quiet():
+    """Leads are delivered into the client's channel, so its newest message says when they last got one."""
+    from datetime import timezone
+
+    from wilbyte.bot import jobs
+
+    now = datetime(2026, 12, 24, 17, 0, tzinfo=timezone.utc)
+    assert jobs.quiet_check(now - timedelta(days=21), now)[0] is True
+    went, said = jobs.quiet_check(now - timedelta(days=12), now)
+    assert went is False and "under 20 days" in said

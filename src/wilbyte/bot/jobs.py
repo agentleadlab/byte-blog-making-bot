@@ -7427,7 +7427,8 @@ def collect_client(config: Config, plan, *, when) -> tuple[str, list[str]]:
 
 #: A channel isn't quiet if anything - a message, a delivered lead - landed in
 #: it within this long. "check himself if the channel is really 1 month older".
-QUIET_AT_LEAST_DAYS = 35
+#: 20 days from 24 Dec 2026 (was 35) - no leads delivered, nothing said, for 20 days.
+QUIET_AT_LEAST_DAYS = 20
 
 
 def quiet_check(newest, now) -> tuple[bool, str]:
@@ -7441,7 +7442,7 @@ def quiet_check(newest, now) -> tuple[bool, str]:
     days = (now - newest).days
     if days < QUIET_AT_LEAST_DAYS:
         return False, (f"Not quiet: the newest message in the channel is from "
-                       f"{newest:%b %-d} — {days} day(s) ago, under a month")
+                       f"{newest:%b %-d} — {days} day(s) ago, under {QUIET_AT_LEAST_DAYS} days")
     return True, f"Quiet: the newest message is from {newest:%b %-d, %Y} ({days} days ago)"
 
 
@@ -7449,7 +7450,8 @@ def quiet_check(newest, now) -> tuple[bool, str]:
 #: channel says - their channel is not RYTE's to delete on its own.
 #: The same 35 days as quiet: 24 of 36 were left at 60, each with a card
 #: from five or six weeks back - "can you check why isnt he deleting this".
-RECENT_ORDER_DAYS = 35
+#: 20 days from 24 Dec 2026 (was 35): "havent ordered for more than 20 days".
+RECENT_ORDER_DAYS = 20
 
 #: The board, read once for a run of ten rather than once a channel.
 _BOARD_READ: dict = {}

@@ -941,9 +941,11 @@ def describe(plan: Plan) -> str:
 #: own figure: "give me list of inactive channel for 2-3months".
 QUIET_MONTHS = 2
 
-#: "35 days quiet, just dont do below 35 days" - what `@RYTE quiet` means
-#: with nothing typed, and the least any quiet run goes back, whatever is.
-QUIET_DAYS = 35
+#: What `@RYTE quiet` means with nothing typed, and the least any quiet run goes
+#: back, whatever is. Was 35 ("just dont do below 35 days"); 20 from 24 Dec 2026:
+#: "add quiet for people who havent ordered for more than 20 days and havent
+#: recieved leads more than 20 days".
+QUIET_DAYS = 20
 
 #: A month, for the purpose of "two months ago". Nobody closing a channel down
 #: cares whether February was short.
